@@ -1,0 +1,25 @@
+{
+  "productName": "Nothing Eco",
+  "version": "0.1.0",
+  "identifier": "app.nothingeco.desktop",
+  "build": { "frontendDist": "../ui" },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Nothing Eco",
+        "width": 430,
+        "height": 760,
+        "transparent": true,
+        "theme": "Dark"
+      }
+    ],
+    "security": { "csp": null }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"]
+  }
+}
