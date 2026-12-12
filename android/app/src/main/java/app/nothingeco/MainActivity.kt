@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -36,6 +37,12 @@ private val Red = Color(0xFFD71921)
 class MainActivity : ComponentActivity() {
     private lateinit var link: Link
     private val notifPerm = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    private val overlayOk = mutableStateOf(false)
+
+    override fun onResume() {
+        super.onResume()
+        overlayOk.value = Settings.canDrawOverlays(this)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -101,6 +108,21 @@ class MainActivity : ComponentActivity() {
                         Btn("Connect") { link.pair(host, code, "") }
                         Btn("Disconnect") { link.disconnect() }
                     }
+                }
+                Glass("Auto-send copied text") {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) { Label("Send what I copy to my PC", 12.sp) }
+                        Switch(link.autoSend.value, { link.setAuto(it) })
+                    }
+                    if (!overlayOk.value) {
+                        Label("Android only lets an app read the clipboard while it has focus. Allow display over other apps so Nothing Eco can do that for a split second after each copy.", 11.sp, Color.Gray)
+                        Btn("Allow display over other apps") {
+                            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                        }
+                    } else {
+                        Label("Ready. Android shows a small pasted-from-clipboard message each time.", 11.sp, Color.Gray)
+                    }
+                    Label("You can also select text in any app and tap Send to PC in the selection menu.", 11.sp, Color.Gray)
                 }
                 Glass("Clipboard") {
                     OutlinedTextField(clip, { clip = it }, label = { Label("Text to send", 11.sp, Color.Gray) }, modifier = Modifier.fillMaxWidth())

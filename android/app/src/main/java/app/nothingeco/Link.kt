@@ -44,12 +44,24 @@ class Link(private val ctx: Context) {
     private var retry = 0
     private var wanted = false
     private var lastHash = ""
+    @Volatile private var ignoreUntil = 0L
+    val autoSend = mutableStateOf(prefs.getBoolean("auto", true))
 
     init {
         host = prefs.getString("host", "") ?: ""
         code = prefs.getString("code", "") ?: ""
         pin = prefs.getString("pin", "") ?: ""
     }
+
+    fun setAuto(on: Boolean) {
+        autoSend.value = on
+        prefs.edit().putBoolean("auto", on).apply()
+    }
+
+    fun isConnected() = status.value == "Connected"
+
+    /** True for a moment after the PC changed our clipboard, so we do not send it straight back. */
+    fun fromPcRecently() = System.currentTimeMillis() < ignoreUntil
 
     fun note(m: String) = main.post {
         log.add(0, m)
@@ -175,6 +187,7 @@ class Link(private val ctx: Context) {
                 val h = sha(t.toByteArray())
                 if (t.isNotEmpty() && h != lastHash) {
                     lastHash = h
+                    ignoreUntil = System.currentTimeMillis() + 2000
                     val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                     cm.setPrimaryClip(ClipData.newPlainText("Nothing Eco", t))
                     note("PC to phone: ${t.take(40)}")
@@ -220,9 +233,9 @@ class Link(private val ctx: Context) {
 
     // ---------- outgoing ----------
 
-    fun sendClip(text: String) {
+    fun sendClip(text: String): Boolean {
         val h = sha(text.toByteArray())
-        if (h == lastHash) return
+        if (h == lastHash) return true
         val ok = ws?.send(envelope("clip.set", JSONObject().put("text", text).put("hash", h))) ?: false
         if (ok) {
             lastHash = h
@@ -230,6 +243,7 @@ class Link(private val ctx: Context) {
         } else {
             note("Not connected")
         }
+        return ok
     }
 
     fun sendFile(uri: Uri) {
