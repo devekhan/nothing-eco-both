@@ -4,19 +4,22 @@ use axum::{
     body::Body,
     extract::{
         ws::{Message, WebSocket, WebSocketUpgrade},
-        Query, State,
+        Path as AxPath, Query, State,
     },
-    http::StatusCode,
+    http::{header, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
     Router,
 };
+use axum_server::tls_rustls::RustlsConfig;
 use futures_util::StreamExt;
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::{
-    collections::hash_map::DefaultHasher,
+    collections::{hash_map::DefaultHasher, HashMap},
+    net::SocketAddr,
     hash::{Hash, Hasher},
     path::{Path, PathBuf},
     sync::{
@@ -31,6 +34,7 @@ use tauri::{
     AppHandle, Emitter, Manager, State as TauriState, WindowEvent,
 };
 use tokio::{io::AsyncWriteExt, sync::broadcast};
+use tokio_util::io::ReaderStream;
 
 const PORT: u16 = 8765;
 
@@ -41,6 +45,7 @@ struct AppState {
     tx: broadcast::Sender<String>,
     last: Arc<Mutex<u64>>,
     conns: Arc<AtomicUsize>,
+    offers: Arc<Mutex<HashMap<String, PathBuf>>>,
 }
 
 #[derive(Clone, Serialize)]
@@ -71,6 +76,41 @@ fn status(st: &AppState) {
     let _ = st.app.emit("eco-status", s);
 }
 
+struct Identity {
+    cert: String,
+    key: String,
+    fp: String,
+    code: String,
+}
+
+fn data_dir() -> PathBuf {
+    dirs::data_local_dir().unwrap_or_else(|| PathBuf::from(".")).join("NothingEco")
+}
+
+/// The certificate and pairing code are created once and kept, so a paired phone reconnects after restarts.
+fn load_identity() -> Identity {
+    let d = data_dir();
+    let _ = std::fs::create_dir_all(&d);
+    let read = |n: &str| std::fs::read_to_string(d.join(n)).ok();
+    if let (Some(cert), Some(key), Some(fp), Some(code)) =
+        (read("cert.pem"), read("key.pem"), read("fp.txt"), read("code.txt"))
+    {
+        return Identity { cert, key, fp: fp.trim().to_string(), code: code.trim().to_string() };
+    }
+    let ck = rcgen::generate_simple_self_signed(vec!["nothing-eco.local".to_string()])
+        .expect("could not create a certificate");
+    let cert = ck.cert.pem();
+    let key = ck.key_pair.serialize_pem();
+    let der: &[u8] = ck.cert.der();
+    let fp: String = Sha256::digest(der).iter().map(|b| format!("{b:02x}")).collect();
+    let code = rand::thread_rng().gen_range(10_000_000..100_000_000).to_string();
+    let _ = std::fs::write(d.join("cert.pem"), &cert);
+    let _ = std::fs::write(d.join("key.pem"), &key);
+    let _ = std::fs::write(d.join("fp.txt"), &fp);
+    let _ = std::fs::write(d.join("code.txt"), &code);
+    Identity { cert, key, fp, code }
+}
+
 fn save_dir() -> PathBuf {
     dirs::download_dir().unwrap_or_else(|| PathBuf::from(".")).join("Nothing Eco")
 }
@@ -78,6 +118,30 @@ fn save_dir() -> PathBuf {
 #[tauri::command]
 fn get_pairing(p: TauriState<PairingInfo>) -> PairingInfo {
     p.inner().clone()
+}
+
+#[tauri::command]
+fn send_files(paths: Vec<String>, st: TauriState<AppState>) {
+    for p in paths {
+        let path = PathBuf::from(&p);
+        let Ok(meta) = std::fs::metadata(&path) else { continue };
+        if !meta.is_file() {
+            log(&st, "Folders can't be sent yet".into());
+            continue;
+        }
+        if st.conns.load(Ordering::SeqCst) == 0 {
+            log(&st, "No phone connected".into());
+            return;
+        }
+        let name = path
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| "file".into());
+        let id = format!("{:x}", rand::thread_rng().gen::<u64>());
+        st.offers.lock().unwrap().insert(id.clone(), path);
+        let _ = st.tx.send(envelope("file.offer", json!({ "id": id, "name": name, "size": meta.len() })));
+        log(&st, format!("Sending {name} to phone"));
+    }
 }
 
 #[tauri::command]
@@ -127,17 +191,42 @@ fn set_clipboard(text: String) {
 
 // ---------- server ----------
 
-async fn serve(st: AppState) {
+async fn serve(st: AppState, id: Identity) {
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let app = Router::new()
         .route("/ws", get(ws_handler))
         .route("/upload", post(upload))
+        .route("/dl/:id", get(download))
         .with_state(st.clone());
-    match tokio::net::TcpListener::bind(("0.0.0.0", PORT)).await {
-        Ok(l) => {
-            let _ = axum::serve(l, app).await;
+    let cfg = match RustlsConfig::from_pem(id.cert.into_bytes(), id.key.into_bytes()).await {
+        Ok(c) => c,
+        Err(e) => {
+            log(&st, format!("Could not load the certificate: {e}"));
+            return;
         }
-        Err(e) => log(&st, format!("Could not start the server: {e}")),
+    };
+    let addr = SocketAddr::from(([0, 0, 0, 0], PORT));
+    if let Err(e) = axum_server::bind_rustls(addr, cfg).serve(app.into_make_service()).await {
+        log(&st, format!("Could not start the server: {e}"));
     }
+}
+
+#[derive(Deserialize)]
+struct DlQuery {
+    code: String,
+}
+
+async fn download(State(st): State<AppState>, AxPath(id): AxPath<String>, Query(q): Query<DlQuery>) -> Response {
+    if q.code != *st.code {
+        return (StatusCode::UNAUTHORIZED, "Wrong pairing code").into_response();
+    }
+    let path = st.offers.lock().unwrap().get(&id).cloned();
+    let Some(path) = path else { return StatusCode::NOT_FOUND.into_response() };
+    let Ok(f) = tokio::fs::File::open(&path).await else { return StatusCode::NOT_FOUND.into_response() };
+    let len = f.metadata().await.map(|m| m.len()).unwrap_or(0);
+    let mut resp = Response::new(Body::from_stream(ReaderStream::new(f)));
+    resp.headers_mut().insert(header::CONTENT_LENGTH, len.into());
+    resp
 }
 
 async fn ws_handler(ws: WebSocketUpgrade, State(st): State<AppState>) -> Response {
@@ -249,10 +338,11 @@ fn show_main(app: &AppHandle) {
 }
 
 fn main() {
-    let code = rand::thread_rng().gen_range(100000..1_000_000).to_string();
+    let identity = load_identity();
+    let code = identity.code.clone();
     let ip = local_ip_address::local_ip().map(|i| i.to_string()).unwrap_or_else(|_| "127.0.0.1".into());
     let address = format!("{ip}:{PORT}");
-    let qr = qrcode::QrCode::new(format!("nothingeco://{address}/{code}"))
+    let qr = qrcode::QrCode::new(format!("nothingeco://{address}/{code}?fp={}", identity.fp))
         .map(|q| q.render::<qrcode::render::svg::Color>().min_dimensions(200, 200).build())
         .unwrap_or_default();
     let info = PairingInfo { address, code: code.clone(), qr };
@@ -260,7 +350,7 @@ fn main() {
 
     tauri::Builder::default()
         .manage(info)
-        .invoke_handler(tauri::generate_handler![get_pairing, open_folder])
+        .invoke_handler(tauri::generate_handler![get_pairing, open_folder, send_files])
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
@@ -302,9 +392,11 @@ fn main() {
                 tx: tx.clone(),
                 last: Arc::new(Mutex::new(0)),
                 conns: Arc::new(AtomicUsize::new(0)),
+                offers: Arc::new(Mutex::new(HashMap::new())),
             };
+            app.manage(st.clone());
             watch_clipboard(st.clone());
-            tauri::async_runtime::spawn(serve(st));
+            tauri::async_runtime::spawn(serve(st, identity));
             Ok(())
         })
         .run(tauri::generate_context!())

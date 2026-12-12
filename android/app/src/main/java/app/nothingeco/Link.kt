@@ -2,10 +2,16 @@ package app.nothingeco
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ContentValues
 import android.content.Context
-import android.os.Build
-import android.provider.OpenableColumns
 import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
+import android.provider.OpenableColumns
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import okhttp3.*
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -13,74 +19,231 @@ import okio.BufferedSink
 import okio.source
 import org.json.JSONObject
 import java.security.MessageDigest
+import java.security.cert.CertificateException
+import java.security.cert.X509Certificate
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLContext
+import javax.net.ssl.X509TrustManager
 
-/** Phase 1 link to the Windows app: one WebSocket for clipboard, HTTP upload for files. */
-class Link(
-    private val ctx: Context,
-    private val onState: (String) -> Unit,
-    private val onLog: (String) -> Unit,
-) {
-    private val http = OkHttpClient.Builder().pingInterval(10, TimeUnit.SECONDS).build()
+/** Encrypted link to the Windows app: pinned TLS, auto-reconnect, clipboard and file sync. */
+class Link(private val ctx: Context) {
+    val status = mutableStateOf("Offline")
+    val log = mutableStateListOf<String>()
+    var host = ""
+        private set
+    var code = ""
+        private set
+
+    private var pin = ""
+    private val prefs = ctx.getSharedPreferences("eco", Context.MODE_PRIVATE)
+    private val main = Handler(Looper.getMainLooper())
+    private var client: OkHttpClient? = null
     private var ws: WebSocket? = null
-    private var host = ""
+    private var gen = 0
+    private var retry = 0
+    private var wanted = false
     private var lastHash = ""
-    private var pairing = ""
 
-    private fun hash(s: String) =
-        MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
+    init {
+        host = prefs.getString("host", "") ?: ""
+        code = prefs.getString("code", "") ?: ""
+        pin = prefs.getString("pin", "") ?: ""
+    }
+
+    fun note(m: String) = main.post {
+        log.add(0, m)
+        while (log.size > 40) log.removeAt(log.size - 1)
+    }
+
+    private fun setStatus(s: String) = main.post { status.value = s }
+
+    private fun sha(bytes: ByteArray) =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
     private fun envelope(type: String, payload: JSONObject) = JSONObject()
         .put("v", 1).put("id", UUID.randomUUID().toString())
         .put("type", type).put("ts", System.currentTimeMillis()).put("payload", payload).toString()
 
-    fun connect(hostPort: String, code: String) {
-        host = hostPort.trim()
-        pairing = code.trim()
-        ws?.close(1000, null)
-        onState("Connecting")
-        val req = Request.Builder().url("ws://$host/ws").build()
-        ws = http.newWebSocket(req, object : WebSocketListener() {
-            override fun onOpen(w: WebSocket, r: Response) {
-                w.send(envelope("hello", JSONObject().put("device", Build.MODEL).put("code", code)))
-                onState("Connected")
-            }
-            override fun onMessage(w: WebSocket, text: String) {
-                val m = JSONObject(text)
-                if (m.optString("type") == "clip.set") {
-                    val t = m.getJSONObject("payload").getString("text")
-                    val h = hash(t)
-                    if (h != lastHash) {
-                        lastHash = h
-                        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        cm.setPrimaryClip(ClipData.newPlainText("Nothing Eco", t))
-                        onLog("PC to phone: ${t.take(40)}")
-                    }
-                }
-            }
-            override fun onClosed(w: WebSocket, code: Int, reason: String) = onState("Offline")
-            override fun onFailure(w: WebSocket, t: Throwable, r: Response?) {
-                onState("Offline"); onLog("Connection failed: ${t.message}")
-            }
-        })
+    // ---------- pairing and connection ----------
+
+    fun pairFromQr(raw: String) {
+        val u = Uri.parse(raw)
+        val h = u.host
+        if (u.scheme != "nothingeco" || h == null || u.port == -1) {
+            note("That QR code is not from Nothing Eco")
+            return
+        }
+        pair("$h:${u.port}", u.pathSegments.firstOrNull() ?: "", u.getQueryParameter("fp") ?: "")
     }
 
+    fun pair(hostPort: String, pairCode: String, fingerprint: String) {
+        host = hostPort.trim()
+        code = pairCode.trim()
+        pin = fingerprint
+        prefs.edit().putString("host", host).putString("code", code).putString("pin", pin).apply()
+        connect()
+    }
+
+    fun start() {
+        if (host.isNotEmpty() && code.isNotEmpty() && !wanted) connect()
+    }
+
+    fun connect() {
+        wanted = true
+        retry = 0
+        open()
+    }
+
+    fun disconnect() {
+        wanted = false
+        gen++
+        ws?.close(1000, null)
+        setStatus("Offline")
+    }
+
+    private inner class PinTrust : X509TrustManager {
+        override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) {}
+        override fun getAcceptedIssuers(): Array<X509Certificate> = arrayOf()
+        override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {
+            val fp = sha(chain[0].encoded)
+            if (pin.isEmpty()) {
+                pin = fp
+                prefs.edit().putString("pin", fp).apply()
+                note("Trusted this PC on first connection")
+            } else if (pin != fp) {
+                throw CertificateException("This PC's certificate changed. Scan the QR code again.")
+            }
+        }
+    }
+
+    private fun open() {
+        val g = ++gen
+        ws?.cancel()
+        setStatus(if (retry == 0) "Connecting" else "Reconnecting")
+        try {
+            val tm = PinTrust()
+            val ssl = SSLContext.getInstance("TLS").apply { init(null, arrayOf(tm), null) }
+            val c = OkHttpClient.Builder()
+                .sslSocketFactory(ssl.socketFactory, tm)
+                .hostnameVerifier { _, _ -> true }
+                .pingInterval(10, TimeUnit.SECONDS)
+                .build()
+            client = c
+            ws = c.newWebSocket(Request.Builder().url("wss://$host/ws").build(), listener(g))
+        } catch (e: Exception) {
+            wanted = false
+            setStatus("Offline")
+            note("Invalid address. Use the form 192.168.1.5:8765")
+        }
+    }
+
+    private fun listener(g: Int) = object : WebSocketListener() {
+        override fun onOpen(webSocket: WebSocket, response: Response) {
+            if (g != gen) return
+            retry = 0
+            webSocket.send(envelope("hello", JSONObject().put("device", Build.MODEL).put("code", code)))
+            setStatus("Connected")
+        }
+
+        override fun onMessage(webSocket: WebSocket, text: String) {
+            if (g == gen) handle(text)
+        }
+
+        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = lost(g, null)
+
+        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = lost(g, t.message)
+    }
+
+    private fun lost(g: Int, msg: String?) {
+        if (g != gen) return
+        if (retry == 0) note(if (msg != null) "Connection lost: $msg" else "Connection closed")
+        setStatus("Offline")
+        if (!wanted) return
+        retry++
+        main.postDelayed({ if (wanted && g == gen) open() }, minOf(30000L, 2000L * retry))
+    }
+
+    // ---------- incoming ----------
+
+    private fun handle(text: String) {
+        val m = try { JSONObject(text) } catch (e: Exception) { return }
+        val p = m.optJSONObject("payload") ?: return
+        when (m.optString("type")) {
+            "clip.set" -> {
+                val t = p.optString("text")
+                val h = sha(t.toByteArray())
+                if (t.isNotEmpty() && h != lastHash) {
+                    lastHash = h
+                    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("Nothing Eco", t))
+                    note("PC to phone: ${t.take(40)}")
+                }
+            }
+            "file.offer" -> download(p.optString("id"), p.optString("name"))
+        }
+    }
+
+    private fun download(id: String, name: String) {
+        val c = client ?: return
+        Thread {
+            try {
+                val url = "https://$host/dl/$id".toHttpUrl().newBuilder().addQueryParameter("code", code).build()
+                note("Receiving $name")
+                c.newCall(Request.Builder().url(url).build()).execute().use { r ->
+                    if (!r.isSuccessful) {
+                        note("Download failed (${r.code})")
+                        return@use
+                    }
+                    val values = ContentValues().apply {
+                        put(MediaStore.Downloads.DISPLAY_NAME, name)
+                        put(MediaStore.Downloads.RELATIVE_PATH, "Download/Nothing Eco")
+                        put(MediaStore.Downloads.IS_PENDING, 1)
+                    }
+                    val resolver = ctx.contentResolver
+                    val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    if (uri == null) {
+                        note("Could not save $name")
+                        return@use
+                    }
+                    resolver.openOutputStream(uri)!!.use { out -> r.body!!.byteStream().copyTo(out) }
+                    values.clear()
+                    values.put(MediaStore.Downloads.IS_PENDING, 0)
+                    resolver.update(uri, values, null, null)
+                    note("Saved $name to Downloads/Nothing Eco")
+                }
+            } catch (e: Exception) {
+                note("Download failed: ${e.message}")
+            }
+        }.start()
+    }
+
+    // ---------- outgoing ----------
+
     fun sendClip(text: String) {
-        val h = hash(text)
+        val h = sha(text.toByteArray())
         if (h == lastHash) return
         val ok = ws?.send(envelope("clip.set", JSONObject().put("text", text).put("hash", h))) ?: false
-        if (ok) { lastHash = h; onLog("Phone to PC: ${text.take(40)}") } else onLog("Not connected")
+        if (ok) {
+            lastHash = h
+            note("Phone to PC: ${text.take(40)}")
+        } else {
+            note("Not connected")
+        }
     }
 
     fun sendFile(uri: Uri) {
-        if (host.isEmpty()) { onLog("Connect to your PC first"); return }
+        val c = client
+        if (c == null || host.isEmpty()) {
+            note("Connect to your PC first")
+            return
+        }
         Thread {
             try {
                 var name = "file"
-                ctx.contentResolver.query(uri, null, null, null, null)?.use { c ->
-                    val i = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    if (c.moveToFirst() && i >= 0) name = c.getString(i)
+                ctx.contentResolver.query(uri, null, null, null, null)?.use { cur ->
+                    val i = cur.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (cur.moveToFirst() && i >= 0) name = cur.getString(i)
                 }
                 val body = object : RequestBody() {
                     override fun contentType() = "application/octet-stream".toMediaType()
@@ -88,12 +251,15 @@ class Link(
                         ctx.contentResolver.openInputStream(uri)!!.source().use { sink.writeAll(it) }
                     }
                 }
-                val url = "http://$host/upload".toHttpUrl().newBuilder().addQueryParameter("name", name).addQueryParameter("code", pairing).build()
-                onLog("Sending $name")
-                http.newCall(Request.Builder().url(url).post(body).build()).execute().use {
-                    onLog(if (it.isSuccessful) "Sent $name" else "Send failed (${it.code})")
+                val url = "https://$host/upload".toHttpUrl().newBuilder()
+                    .addQueryParameter("name", name).addQueryParameter("code", code).build()
+                note("Sending $name")
+                c.newCall(Request.Builder().url(url).post(body).build()).execute().use {
+                    note(if (it.isSuccessful) "Sent $name" else "Send failed (${it.code})")
                 }
-            } catch (e: Exception) { onLog("Send failed: ${e.message}") }
+            } catch (e: Exception) {
+                note("Send failed: ${e.message}")
+            }
         }.start()
     }
 }

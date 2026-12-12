@@ -1,7 +1,9 @@
 package app.nothingeco
 
+import android.Manifest
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -25,18 +27,27 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 
 private val Red = Color(0xFFD71921)
 
 class MainActivity : ComponentActivity() {
     private lateinit var link: Link
-    private val status = mutableStateOf("Offline")
-    private val log = mutableStateListOf<String>()
+    private val notifPerm = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        link = Link(this, { s -> runOnUiThread { status.value = s } }, { m -> runOnUiThread { log.add(0, m) } })
+        link = (application as EcoApp).link
+        if (Build.VERSION.SDK_INT >= 33) notifPerm.launch(Manifest.permission.POST_NOTIFICATIONS)
+        try {
+            startForegroundService(Intent(this, EcoService::class.java))
+        } catch (e: Exception) {
+            link.note("Could not start the background service")
+        }
+        link.start()
         setContent { Screen() }
         handleShare(intent)
     }
@@ -53,13 +64,20 @@ class MainActivity : ComponentActivity() {
         i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)?.let { link.sendFile(it) }
     }
 
+    private fun scan() {
+        val options = GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
+        GmsBarcodeScanning.getClient(this, options).startScan()
+            .addOnSuccessListener { b -> b.rawValue?.let { link.pairFromQr(it) } }
+            .addOnFailureListener { link.note("Scan failed: ${it.message}") }
+    }
+
     @Composable
     private fun Screen() {
-        val prefs = remember { getSharedPreferences("eco", MODE_PRIVATE) }
-        var host by remember { mutableStateOf(prefs.getString("host", "") ?: "") }
-        var code by remember { mutableStateOf("") }
+        var host by remember { mutableStateOf(link.host) }
+        var code by remember { mutableStateOf(link.code) }
         var clip by remember { mutableStateOf("") }
         val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { u -> u?.let { link.sendFile(it) } }
+        val state = link.status.value
 
         MaterialTheme(colorScheme = darkColorScheme(primary = Red, background = Color.Black, surface = Color.Black)) {
             Column(
@@ -72,25 +90,30 @@ class MainActivity : ComponentActivity() {
                     Spacer(Modifier.width(10.dp))
                     Label("Nothing Eco", 24.sp)
                     Spacer(Modifier.weight(1f))
-                    Label(status.value, 13.sp, if (status.value == "Connected") Red else Color.Gray)
+                    Label(state, 13.sp, if (state == "Connected") Red else Color.Gray)
                 }
                 Glass("Connect to PC") {
-                    OutlinedTextField(host, { host = it }, label = { Label("PC address, e.g. 192.168.1.5:8765", 11.sp, Color.Gray) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Btn("Scan QR code") { scan() }
+                    Label("Open Nothing Eco on your PC and scan the code in its window. Pairing is saved, so you only do this once.", 11.sp, Color.Gray)
+                    OutlinedTextField(host, { host = it }, label = { Label("Or enter the PC address, e.g. 192.168.1.5:8765", 11.sp, Color.Gray) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(code, { code = it }, label = { Label("Pairing code", 11.sp, Color.Gray) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    Btn("Connect") { prefs.edit().putString("host", host).apply(); link.connect(host, code) }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Btn("Connect") { link.pair(host, code, "") }
+                        Btn("Disconnect") { link.disconnect() }
+                    }
                 }
                 Glass("Clipboard") {
                     OutlinedTextField(clip, { clip = it }, label = { Label("Text to send", 11.sp, Color.Gray) }, modifier = Modifier.fillMaxWidth())
                     Btn("Send to PC") { link.sendClip(clip) }
-                    Label("Text from your PC lands on this phone's clipboard automatically. Share any text to Nothing Eco to send it.", 11.sp, Color.Gray)
+                    Label("Text you copy on your PC lands on this phone's clipboard automatically. Share any text to Nothing Eco to send it.", 11.sp, Color.Gray)
                 }
                 Glass("Files") {
                     Btn("Choose a file to send") { pick.launch("*/*") }
-                    Label("You can also share photos and videos to Nothing Eco from any app.", 11.sp, Color.Gray)
+                    Label("You can also share photos and videos to Nothing Eco from any app. Files dropped on the PC window arrive in Downloads/Nothing Eco.", 11.sp, Color.Gray)
                 }
                 Glass("Activity") {
-                    if (log.isEmpty()) Label("Nothing yet. Connect to your PC to start.", 11.sp, Color.Gray)
-                    log.take(8).forEach { Label(it, 12.sp, Color.LightGray) }
+                    if (link.log.isEmpty()) Label("Nothing yet. Scan the QR code on your PC to start.", 11.sp, Color.Gray)
+                    link.log.take(8).forEach { Label(it, 12.sp, Color.LightGray) }
                 }
             }
         }
