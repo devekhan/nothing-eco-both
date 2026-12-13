@@ -31,7 +31,7 @@ use std::{
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Emitter, Manager, State as TauriState, WindowEvent,
+    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, State as TauriState, WindowEvent,
 };
 use tokio::{io::AsyncWriteExt, sync::broadcast};
 use tokio_util::io::ReaderStream;
@@ -146,7 +146,9 @@ fn send_files(paths: Vec<String>, st: TauriState<AppState>) {
 
 #[tauri::command]
 fn to_phone(kind: String, payload: Value, st: TauriState<AppState>) {
-    const ALLOWED: [&str; 5] = ["notif.dismiss", "notif.reply", "sms.threads.get", "sms.thread.get", "sms.send"];
+    const ALLOWED: [&str; 7] = [
+        "notif.dismiss", "notif.reply", "sms.threads.get", "sms.thread.get", "sms.send", "call.answer", "call.end",
+    ];
     if !ALLOWED.contains(&kind.as_str()) {
         return;
     }
@@ -155,6 +157,28 @@ fn to_phone(kind: String, payload: Value, st: TauriState<AppState>) {
         return;
     }
     let _ = st.tx.send(envelope(&kind, payload));
+}
+
+/// Shows the small popup window in the bottom-right corner, sized to its content.
+#[tauri::command]
+fn popup_show(app: AppHandle, height: f64) {
+    let Some(w) = app.get_webview_window("popup") else { return };
+    let width = 380.0;
+    let _ = w.set_size(LogicalSize::new(width, height));
+    if let Ok(Some(m)) = w.primary_monitor() {
+        let sf = m.scale_factor();
+        let x = m.size().width as f64 / sf - width - 16.0;
+        let y = m.size().height as f64 / sf - height - 64.0;
+        let _ = w.set_position(LogicalPosition::new(x, y));
+    }
+    let _ = w.show();
+}
+
+#[tauri::command]
+fn popup_hide(app: AppHandle) {
+    if let Some(w) = app.get_webview_window("popup") {
+        let _ = w.hide();
+    }
 }
 
 #[tauri::command]
@@ -289,7 +313,7 @@ async fn ws_loop(mut socket: WebSocket, st: AppState) {
 fn on_message(st: &AppState, raw: &str) {
     let Ok(v) = serde_json::from_str::<Value>(raw) else { return };
     let kind = v["type"].as_str().unwrap_or("");
-    if kind.starts_with("notif.") || kind.starts_with("sms.") {
+    if kind.starts_with("notif.") || kind.starts_with("sms.") || kind.starts_with("call.") {
         let _ = st.app.emit("eco-msg", raw.to_string());
         return;
     }
@@ -367,9 +391,8 @@ fn main() {
     let (tx, _) = broadcast::channel::<String>(32);
 
     tauri::Builder::default()
-        .plugin(tauri_plugin_notification::init())
         .manage(info)
-        .invoke_handler(tauri::generate_handler![get_pairing, open_folder, send_files, to_phone])
+        .invoke_handler(tauri::generate_handler![get_pairing, open_folder, send_files, to_phone, popup_show, popup_hide])
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();

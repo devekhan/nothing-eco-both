@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Nothing Eco popup</title>
+<style>
+:root{--red:#d71921;--fg:#f2f2f2;--dim:#9a9a9a;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0;background:transparent;overflow:hidden;color:var(--fg);font:13px "Cascadia Mono",Consolas,monospace}
+#stack{display:grid;gap:10px;padding:8px;width:380px}
+.card{background:rgba(18,18,18,.94);border:1px solid rgba(255,255,255,.18);border-radius:24px;padding:14px 16px;display:grid;gap:6px;animation:in .18s ease-out}
+@keyframes in{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+.top{display:flex;align-items:center;gap:8px;color:var(--dim);font-size:11px}
+.top i{width:8px;height:8px;border-radius:50%;background:var(--red);flex:none}
+.top span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.x{background:none;color:var(--dim);padding:0 4px;font-size:16px;line-height:1}
+b{font-weight:700;overflow-wrap:anywhere}
+.txt{color:#d8d8d8;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.big{font-size:20px}
+.row{display:flex;gap:8px;align-items:center;margin-top:4px}
+button{font:inherit;color:#fff;background:var(--red);border:0;border-radius:99px;padding:8px 16px;cursor:pointer}
+button.ghost{background:rgba(255,255,255,.12)}
+button.light{background:#fff;color:#000}
+button:focus-visible,input:focus-visible{outline:2px solid #fff;outline-offset:2px}
+input{font:inherit;color:var(--fg);background:rgba(0,0,0,.4);border:1px solid rgba(255,255,255,.22);border-radius:99px;padding:8px 12px;flex:1;min-width:0}
+</style>
+</head>
+<body>
+<div id="stack"></div>
+<script>
+const { invoke } = window.__TAURI__.core;
+const { listen } = window.__TAURI__.event;
+const stack = document.getElementById('stack');
+const cards = new Map();   // id -> { el, timer }
+const seen = new Map();    // notification key -> last text shown
+const h = (tag, props = {}, ...kids) => { const e = document.createElement(tag); Object.assign(e, props); e.append(...kids); return e; };
+const toPhone = (kind, payload) => invoke('to_phone', { kind, payload });
+
+function fit() {
+  if (cards.size === 0) { invoke('popup_hide'); return; }
+  requestAnimationFrame(() => invoke('popup_show', { height: Math.ceil(stack.getBoundingClientRect().height) + 4 }));
+}
+function drop(id, refit = true) {
+  const c = cards.get(id); if (!c) return;
+  clearTimeout(c.timer); c.el.remove(); cards.delete(id);
+  if (refit) fit();
+}
+function put(id, el, ttl) {
+  drop(id, false);
+  stack.prepend(el);
+  const c = { el, timer: ttl ? setTimeout(() => drop(id), ttl) : null };
+  cards.set(id, c);
+  while (cards.size > 4) drop([...cards.keys()].find(k => k !== 'call'), false);
+  fit();
+  return c;
+}
+
+function notifCard(n) {
+  const c = {};
+  const row = h('div', { className: 'row' });
+  const reply = h('div', { className: 'row', hidden: true });
+  if (n.canReply) {
+    const inp = h('input', { placeholder: 'Reply' });
+    const send = () => { if (inp.value.trim()) { toPhone('notif.reply', { key: n.key, text: inp.value }); drop('n:' + n.key); } };
+    inp.onkeydown = e => { if (e.key === 'Enter') send(); };
+    inp.onfocus = () => clearTimeout(cards.get('n:' + n.key)?.timer);
+    reply.append(inp, h('button', { textContent: 'Send', onclick: send }));
+    row.append(h('button', { textContent: 'Reply', onclick: () => { reply.hidden = false; row.hidden = true; reply.querySelector('input').focus(); fit(); } }));
+  }
+  row.append(h('button', { className: 'ghost', textContent: 'Clear', onclick: () => { toPhone('notif.dismiss', { key: n.key }); drop('n:' + n.key); } }));
+  return h('div', { className: 'card' },
+    h('div', { className: 'top' }, h('i'), h('span', { textContent: n.app }),
+      h('button', { className: 'x', textContent: '×', title: 'Close', onclick: () => drop('n:' + n.key) })),
+    h('b', { textContent: n.title }), h('div', { className: 'txt', textContent: n.text }), row, reply);
+}
+
+function callCard(p) {
+  const who = p.name || p.number || 'Unknown caller';
+  const row = h('div', { className: 'row' });
+  if (p.state === 'ringing') {
+    row.append(h('button', { className: 'light', textContent: 'Answer', onclick: () => toPhone('call.answer', {}) }),
+               h('button', { textContent: 'Decline', onclick: () => toPhone('call.end', {}) }));
+  } else {
+    row.append(h('button', { textContent: 'End call', onclick: () => toPhone('call.end', {}) }));
+  }
+  return h('div', { className: 'card' },
+    h('div', { className: 'top' }, h('i'), h('span', { textContent: p.state === 'ringing' ? 'Incoming call' : 'On a call' })),
+    h('b', { className: 'big', textContent: who }),
+    p.name && p.number ? h('div', { className: 'txt', textContent: p.number }) : '', row);
+}
+
+let lastCall = { name: '', number: '' };
+listen('eco-msg', e => {
+  let m; try { m = JSON.parse(e.payload); } catch (x) { return; }
+  const p = m.payload || {};
+  if (m.type === 'notif.post') {
+    if (Date.now() - p.ts > 60000 || seen.get(p.key) === p.text) { seen.set(p.key, p.text); return; }
+    seen.set(p.key, p.text);
+    put('n:' + p.key, notifCard(p), 9000);
+  } else if (m.type === 'notif.remove') {
+    seen.delete(p.key); drop('n:' + p.key);
+  } else if (m.type === 'call.state') {
+    if (p.state === 'ended') {
+      const c = cards.get('call');
+      if (c) { c.el.querySelector('.top span').textContent = 'Call ended'; c.el.querySelector('.row').remove(); clearTimeout(c.timer); c.timer = setTimeout(() => drop('call'), 1500); fit(); }
+      lastCall = { name: '', number: '' };
+      return;
+    }
+    // Android sends the ringing state twice, the second time with the number.
+    if (p.number || p.name) lastCall = { name: p.name, number: p.number };
+    put('call', callCard({ ...p, name: p.name || lastCall.name, number: p.number || lastCall.number }), null);
+  }
+});
+</script>
+</body>
+</html>

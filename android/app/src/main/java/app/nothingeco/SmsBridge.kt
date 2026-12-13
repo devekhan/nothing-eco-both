@@ -35,7 +35,7 @@ object SmsBridge {
         }.start()
     }
 
-    private fun nameFor(ctx: Context, addr: String): String {
+    fun nameFor(ctx: Context, addr: String): String {
         if (addr.isEmpty()) return ""
         return names.getOrPut(addr) {
             try {

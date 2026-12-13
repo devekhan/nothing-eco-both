@@ -26,6 +26,7 @@ class NotifService : NotificationListenerService() {
         if (sbn.packageName == packageName || sbn.isOngoing) return null
         if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return null
         if (n.visibility == Notification.VISIBILITY_SECRET) return null
+        if (n.category == Notification.CATEGORY_CALL) return null
         val e = n.extras
         val title = e.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: ""
         val text = (e.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: e.getCharSequence(Notification.EXTRA_TEXT))?.toString() ?: ""

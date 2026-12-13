@@ -42,9 +42,15 @@ class MainActivity : ComponentActivity() {
     private val overlayOk = mutableStateOf(false)
     private val notifOk = mutableStateOf(false)
     private val smsOk = mutableStateOf(false)
+    private val phoneOk = mutableStateOf(false)
+    private val phonePerm = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { refresh() }
     private val smsPerm = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { refresh() }
 
+    private fun granted(p: String) = checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
+
     private fun refresh() {
+        phoneOk.value = granted(Manifest.permission.READ_PHONE_STATE) && granted(Manifest.permission.READ_CALL_LOG) &&
+            granted(Manifest.permission.ANSWER_PHONE_CALLS)
         overlayOk.value = Settings.canDrawOverlays(this)
         notifOk.value = Settings.Secure.getString(contentResolver, "enabled_notification_listeners")?.contains(packageName) == true
         smsOk.value = checkSelfPermission(Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED &&
@@ -147,6 +153,16 @@ class MainActivity : ComponentActivity() {
                         }
                     } else {
                         Label("Ready.", 11.sp, Color.Gray)
+                    }
+                }
+                Glass("Calls") {
+                    if (!phoneOk.value) {
+                        Label("Allow phone access to see incoming calls on your PC and answer or decline from there. Call audio stays on your phone or your Nothing Headphone.", 11.sp, Color.Gray)
+                        Btn("Allow phone access") {
+                            phonePerm.launch(arrayOf(Manifest.permission.READ_PHONE_STATE, Manifest.permission.READ_CALL_LOG, Manifest.permission.ANSWER_PHONE_CALLS, Manifest.permission.READ_CONTACTS))
+                        }
+                    } else {
+                        Label("Ready. Calls pop up on your PC while it is connected.", 11.sp, Color.Gray)
                     }
                 }
                 Glass("Auto-send copied text") {

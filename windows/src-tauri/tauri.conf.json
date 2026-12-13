@@ -1,6 +1,6 @@
 {
   "productName": "Nothing Eco",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "identifier": "app.nothingeco.desktop",
   "build": { "frontendDist": "../ui" },
   "app": {
@@ -13,6 +13,21 @@
         "height": 760,
         "transparent": true,
         "theme": "Dark"
+      },
+      {
+        "label": "popup",
+        "url": "popup.html",
+        "title": "Nothing Eco popup",
+        "width": 380,
+        "height": 120,
+        "visible": false,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "resizable": false,
+        "focus": false,
+        "shadow": false
       }
     ],
     "security": { "csp": null }

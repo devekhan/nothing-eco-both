@@ -208,6 +208,7 @@ class Link(private val ctx: Context) {
                 val t = m.optString("type")
                 if (t.startsWith("notif.")) NotifService.instance?.onCommand(t, p)
                 else if (t.startsWith("sms.")) SmsBridge.handle(ctx, this, t, p)
+                else if (t.startsWith("call.")) CallControl.handle(ctx, this, t)
             }
         }
     }

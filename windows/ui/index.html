@@ -113,9 +113,6 @@ tabs.forEach(b => b.onclick = () => {
 
 // ----- notifications (text is always set with textContent, never as HTML) -----
 const notifs = new Map();
-const notify = window.__TAURI__.notification;
-if (notify) notify.isPermissionGranted().then(ok => ok || notify.requestPermission()).catch(() => {});
-function toast(n) { try { notify && notify.sendNotification({ title: n.app + ': ' + n.title, body: n.text }); } catch (e) {} }
 
 function renderN() {
   const box = $('nl'); box.replaceChildren();
@@ -177,8 +174,7 @@ listen('eco-msg', e => {
   const p = m.payload || {};
   switch (m.type) {
     case 'notif.post': {
-      const isNew = !notifs.has(p.key); notifs.set(p.key, p); renderN();
-      if (isNew && Date.now() - p.ts < 60000) toast(p);
+      notifs.set(p.key, p); renderN();
       break;
     }
     case 'notif.remove': notifs.delete(p.key); renderN(); break;
