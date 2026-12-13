@@ -148,9 +148,9 @@ fn send_files(paths: Vec<String>, st: TauriState<AppState>) {
 
 #[tauri::command]
 fn to_phone(kind: String, payload: Value, st: TauriState<AppState>) {
-    const ALLOWED: [&str; 13] = [
+    const ALLOWED: [&str; 14] = [
         "notif.dismiss", "notif.reply", "sms.threads.get", "sms.thread.get", "sms.send", "call.answer", "call.end",
-        "screen.stop", "screen.key", "input.tap", "input.swipe", "input.key", "input.text",
+        "screen.stop", "screen.key", "input.tap", "input.swipe", "input.key", "input.text", "hp.get",
     ];
     if !ALLOWED.contains(&kind.as_str()) {
         return;
@@ -182,6 +182,31 @@ fn popup_hide(app: AppHandle) {
     if let Some(w) = app.get_webview_window("popup") {
         let _ = w.hide();
     }
+}
+
+/// Lists Bluetooth devices connected to this PC that report a battery level (as JSON).
+#[tauri::command]
+async fn pc_headphones() -> String {
+    tokio::task::spawn_blocking(|| {
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            let script = r#"$r = @(Get-PnpDevice -Class Bluetooth -PresentOnly -ErrorAction SilentlyContinue | Where-Object { $_.InstanceId -like 'BTHENUM\DEV_*' -or $_.InstanceId -like 'BTHLE\DEV_*' } | ForEach-Object { $p = Get-PnpDeviceProperty -InstanceId $_.InstanceId -KeyName '{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2' -ErrorAction SilentlyContinue; if ($p -and $p.Data -ne $null) { [pscustomobject]@{ name = $_.FriendlyName; battery = [int]$p.Data } } }); ConvertTo-Json -InputObject $r -Compress"#;
+            if let Ok(o) = std::process::Command::new("powershell")
+                .args(["-NoProfile", "-NonInteractive", "-Command", script])
+                .creation_flags(0x0800_0000)
+                .output()
+            {
+                let t = String::from_utf8_lossy(&o.stdout).trim().to_string();
+                if t.starts_with('[') {
+                    return t;
+                }
+            }
+        }
+        "[]".to_string()
+    })
+    .await
+    .unwrap_or_else(|_| "[]".to_string())
 }
 
 #[tauri::command]
@@ -323,7 +348,7 @@ fn on_binary(st: &AppState, b: &[u8]) {
 fn on_message(st: &AppState, raw: &str) {
     let Ok(v) = serde_json::from_str::<Value>(raw) else { return };
     let kind = v["type"].as_str().unwrap_or("");
-    if kind.starts_with("notif.") || kind.starts_with("sms.") || kind.starts_with("call.") || kind.starts_with("screen.") {
+    if kind.starts_with("notif.") || kind.starts_with("sms.") || kind.starts_with("call.") || kind.starts_with("screen.") || kind.starts_with("hp.") {
         let _ = st.app.emit("eco-msg", raw.to_string());
         return;
     }
@@ -415,7 +440,7 @@ fn main() {
 
     tauri::Builder::default()
         .manage(info)
-        .invoke_handler(tauri::generate_handler![get_pairing, open_folder, send_files, to_phone, popup_show, popup_hide])
+        .invoke_handler(tauri::generate_handler![get_pairing, open_folder, send_files, to_phone, popup_show, popup_hide, pc_headphones])
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();

@@ -4,6 +4,8 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
 import android.content.BroadcastReceiver
 import android.content.ClipboardManager
 import android.content.Context
@@ -11,7 +13,9 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.telephony.TelephonyManager
 import org.json.JSONObject
 
@@ -45,11 +49,36 @@ class EcoService : Service() {
         }
     }
 
+    private val handler = Handler(Looper.getMainLooper())
+    private val pushHeadphones = Runnable { HeadphoneInfo.push(applicationContext, (application as EcoApp).link) }
+
+    /** Keeps the PC's headphone panel up to date when a device connects, disconnects or reports its battery. */
+    private val btReceiver = object : BroadcastReceiver() {
+        @Suppress("DEPRECATION")
+        override fun onReceive(c: Context, i: Intent) {
+            if (i.action == "android.bluetooth.device.action.BATTERY_LEVEL_CHANGED") {
+                val d = i.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE)
+                val level = i.getIntExtra("android.bluetooth.device.extra.BATTERY_LEVEL", -1)
+                if (d != null && level in 0..100) HeadphoneInfo.levels[d.address] = level
+            }
+            handler.removeCallbacks(pushHeadphones)
+            handler.postDelayed(pushHeadphones, 2000)
+        }
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).addPrimaryClipChangedListener(clipListener)
+        val bt = IntentFilter().apply {
+            addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
+            addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
+            addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
+            addAction("android.bluetooth.device.action.BATTERY_LEVEL_CHANGED")
+        }
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(btReceiver, bt, Context.RECEIVER_EXPORTED)
+        else registerReceiver(btReceiver, bt)
         val f = IntentFilter(TelephonyManager.ACTION_PHONE_STATE_CHANGED)
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(callReceiver, f, Context.RECEIVER_EXPORTED)
         else registerReceiver(callReceiver, f)
@@ -57,6 +86,7 @@ class EcoService : Service() {
 
     override fun onDestroy() {
         try { unregisterReceiver(callReceiver) } catch (_: Exception) {}
+        try { unregisterReceiver(btReceiver) } catch (_: Exception) {}
         (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).removePrimaryClipChangedListener(clipListener)
         super.onDestroy()
     }

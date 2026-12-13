@@ -182,6 +182,7 @@ class Link(private val ctx: Context) {
             webSocket.send(envelope("hello", JSONObject().put("device", Build.MODEL).put("code", code)))
             setStatus("Connected")
             NotifService.instance?.pushAll()
+            HeadphoneInfo.push(ctx, this@Link)
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
@@ -226,6 +227,7 @@ class Link(private val ctx: Context) {
                 if (t.startsWith("notif.")) NotifService.instance?.onCommand(t, p)
                 else if (t.startsWith("sms.")) SmsBridge.handle(ctx, this, t, p)
                 else if (t.startsWith("call.")) CallControl.handle(ctx, this, t)
+                else if (t == "hp.get") HeadphoneInfo.push(ctx, this)
                 else if (t == "screen.stop") ScreenService.stop()
                 else if (t == "screen.key") ScreenService.instance?.requestKey()
                 else if (t.startsWith("input.")) ControlService.handle(this, t, p)

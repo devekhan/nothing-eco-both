@@ -42,6 +42,8 @@ input{font:inherit;color:var(--fg);background:rgba(0,0,0,.35);border:1px solid r
 .screenbox{display:grid;gap:10px;justify-items:center}
 #cv{max-width:100%;max-height:520px;border-radius:18px;background:#000;cursor:pointer;touch-action:none}
 .bar{display:flex;gap:8px;flex-wrap:wrap;width:100%}
+.meter{height:6px;border-radius:9px;background:rgba(255,255,255,.12);overflow:hidden}
+.meter i{display:block;height:100%;background:var(--red)}
 .bub{max-width:80%;padding:8px 12px;border-radius:16px;overflow-wrap:anywhere;font-size:13px}
 .bub.in{background:rgba(255,255,255,.1);justify-self:start}
 .bub.out{background:var(--red);justify-self:end}
@@ -55,6 +57,7 @@ input{font:inherit;color:var(--fg);background:rgba(0,0,0,.35);border:1px solid r
     <button data-t="notifs">Notifications <span id="nc"></span></button>
     <button data-t="msgs">Messages</button>
     <button data-t="screen">Phone screen</button>
+    <button data-t="hp">Headphones</button>
   </nav>
 
   <div id="home" class="tab">
@@ -79,6 +82,12 @@ input{font:inherit;color:var(--fg);background:rgba(0,0,0,.35);border:1px solid r
   </div>
 
   <div id="notifs" class="tab" hidden><div id="nl"></div></div>
+
+  <div id="hp" class="tab" hidden>
+    <section class="card"><h2>Connected to your phone</h2><div id="hp-phone" style="display:grid;gap:10px"></div></section>
+    <section class="card"><h2>Connected to this PC</h2><div id="hp-pc" style="display:grid;gap:10px"></div></section>
+    <p>Battery levels appear only when the headphones share them with Android or Windows.</p>
+  </div>
 
   <div id="screen" class="tab" hidden>
     <section class="card screenbox">
@@ -130,6 +139,7 @@ tabs.forEach(b => b.onclick = () => {
   tabs.forEach(x => x.classList.toggle('on', x === b));
   document.querySelectorAll('.tab').forEach(s => s.hidden = s.id !== b.dataset.t);
   if (b.dataset.t === 'msgs') { showThreads(); toPhone('sms.threads.get', {}); }
+  if (b.dataset.t === 'hp') { toPhone('hp.get', {}); refreshPcHp(); }
 });
 
 // ----- notifications (text is always set with textContent, never as HTML) -----
@@ -201,6 +211,7 @@ listen('eco-msg', e => {
     case 'notif.remove': notifs.delete(p.key); renderN(); break;
     case 'sms.threads': if (!cur) renderThreads(p.threads || []); break;
     case 'sms.thread': renderThread(p); break;
+    case 'hp.state': renderList('hp-phone', p.devices || [], 'No Bluetooth audio device is connected to your phone.'); break;
     case 'screen.state':
       $('sinfo').textContent = p.state === 'started'
         ? 'Sharing. Click to tap, drag to swipe, scroll to scroll.'
@@ -211,6 +222,24 @@ listen('eco-msg', e => {
   }
 });
 renderN();
+
+// ----- headphones -----
+function hpRow(d) {
+  const pct = d.battery;
+  const box = h('div', { className: 'item' }, h('b', { textContent: d.name }),
+    h('div', { className: 'snip', textContent: pct >= 0 ? pct + '% battery' : 'Battery level not available' }));
+  if (pct >= 0) { const m = h('div', { className: 'meter' }), f = h('i'); f.style.width = pct + '%'; m.append(f); box.append(m); }
+  return box;
+}
+function renderList(id, list, empty) {
+  const box = $(id); box.replaceChildren();
+  if (!list.length) box.append(h('p', { textContent: empty }));
+  list.forEach(d => box.append(hpRow(d)));
+}
+async function refreshPcHp() {
+  try { renderList('hp-pc', JSON.parse(await invoke('pc_headphones')), 'No Bluetooth device with a battery level is connected to this PC.'); } catch (e) {}
+}
+setInterval(() => { if (!$('hp').hidden) refreshPcHp(); }, 30000);
 
 // ----- phone screen (H.264 frames from the phone, decoded with WebCodecs) -----
 const cv = $('cv'), g = cv.getContext('2d');

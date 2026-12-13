@@ -45,12 +45,15 @@ class MainActivity : ComponentActivity() {
     private val smsOk = mutableStateOf(false)
     private val phoneOk = mutableStateOf(false)
     private val ctlOk = mutableStateOf(false)
+    private val btOk = mutableStateOf(false)
+    private val btPerm = registerForActivityResult(ActivityResultContracts.RequestPermission()) { refresh() }
     private val phonePerm = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { refresh() }
     private val smsPerm = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { refresh() }
 
     private fun granted(p: String) = checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
 
     private fun refresh() {
+        btOk.value = Build.VERSION.SDK_INT < 31 || granted(Manifest.permission.BLUETOOTH_CONNECT)
         ctlOk.value = Settings.Secure.getString(contentResolver, "enabled_accessibility_services")?.contains("$packageName/") == true
         phoneOk.value = granted(Manifest.permission.READ_PHONE_STATE) && granted(Manifest.permission.READ_CALL_LOG) &&
             granted(Manifest.permission.ANSWER_PHONE_CALLS)
@@ -175,6 +178,14 @@ class MainActivity : ComponentActivity() {
                         Btn("Open accessibility settings") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
                     } else {
                         Label("Remote control is on.", 11.sp, Color.Gray)
+                    }
+                }
+                Glass("Headphones") {
+                    if (!btOk.value) {
+                        Label("Allow Bluetooth access so your PC can show which headphones are connected to this phone and their battery.", 11.sp, Color.Gray)
+                        Btn("Allow Bluetooth access") { btPerm.launch(Manifest.permission.BLUETOOTH_CONNECT) }
+                    } else {
+                        Label("Ready. Open the Headphones tab on your PC.", 11.sp, Color.Gray)
                     }
                 }
                 Glass("Calls") {
