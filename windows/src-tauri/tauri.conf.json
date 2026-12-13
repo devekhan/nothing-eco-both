@@ -1,6 +1,6 @@
 {
   "productName": "Nothing Eco",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "identifier": "app.nothingeco.desktop",
   "build": { "frontendDist": "../ui" },
   "app": {

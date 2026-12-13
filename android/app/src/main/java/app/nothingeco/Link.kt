@@ -22,6 +22,7 @@ import java.security.MessageDigest
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import java.util.UUID
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLContext
 import javax.net.ssl.X509TrustManager
@@ -46,6 +47,7 @@ class Link(private val ctx: Context) {
     private var lastHash = ""
     @Volatile private var ignoreUntil = 0L
     val autoSend = mutableStateOf(prefs.getBoolean("auto", true))
+    val mirror = mutableStateOf(prefs.getBoolean("mirror", true))
 
     init {
         host = prefs.getString("host", "") ?: ""
@@ -57,6 +59,13 @@ class Link(private val ctx: Context) {
         autoSend.value = on
         prefs.edit().putBoolean("auto", on).apply()
     }
+
+    fun setMirror(on: Boolean) {
+        mirror.value = on
+        prefs.edit().putBoolean("mirror", on).apply()
+    }
+
+    fun send(type: String, payload: JSONObject): Boolean = ws?.send(envelope(type, payload)) ?: false
 
     fun isConnected() = status.value == "Connected"
 
@@ -156,6 +165,7 @@ class Link(private val ctx: Context) {
             retry = 0
             webSocket.send(envelope("hello", JSONObject().put("device", Build.MODEL).put("code", code)))
             setStatus("Connected")
+            NotifService.instance?.pushAll()
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
@@ -194,6 +204,11 @@ class Link(private val ctx: Context) {
                 }
             }
             "file.offer" -> download(p.optString("id"), p.optString("name"))
+            else -> {
+                val t = m.optString("type")
+                if (t.startsWith("notif.")) NotifService.instance?.onCommand(t, p)
+                else if (t.startsWith("sms.")) SmsBridge.handle(ctx, this, t, p)
+            }
         }
     }
 
@@ -246,34 +261,58 @@ class Link(private val ctx: Context) {
         return ok
     }
 
-    fun sendFile(uri: Uri) {
+    private val uploader = Executors.newSingleThreadExecutor()
+
+    private fun nameOf(uri: Uri): String {
+        var name = "file"
+        ctx.contentResolver.query(uri, null, null, null, null)?.use { cur ->
+            val i = cur.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (cur.moveToFirst() && i >= 0) name = cur.getString(i)
+        }
+        return name
+    }
+
+    fun sendFile(uri: Uri) = sendFiles(listOf(uri))
+
+    /** Files are sent one after another, so a big selection does not overload the connection. */
+    fun sendFiles(uris: List<Uri>) {
         val c = client
         if (c == null || host.isEmpty()) {
             note("Connect to your PC first")
             return
         }
-        Thread {
-            try {
+        if (uris.isEmpty()) return
+        if (uris.size > 1) note("Sending ${uris.size} files")
+        var sent = 0
+        var failed = 0
+        uris.forEachIndexed { index, uri ->
+            uploader.execute {
                 var name = "file"
-                ctx.contentResolver.query(uri, null, null, null, null)?.use { cur ->
-                    val i = cur.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    if (cur.moveToFirst() && i >= 0) name = cur.getString(i)
-                }
-                val body = object : RequestBody() {
-                    override fun contentType() = "application/octet-stream".toMediaType()
-                    override fun writeTo(sink: BufferedSink) {
-                        ctx.contentResolver.openInputStream(uri)!!.source().use { sink.writeAll(it) }
+                try {
+                    name = nameOf(uri)
+                    val body = object : RequestBody() {
+                        override fun contentType() = "application/octet-stream".toMediaType()
+                        override fun writeTo(sink: BufferedSink) {
+                            ctx.contentResolver.openInputStream(uri)!!.source().use { sink.writeAll(it) }
+                        }
                     }
+                    val url = "https://$host/upload".toHttpUrl().newBuilder()
+                        .addQueryParameter("name", name).addQueryParameter("code", code).build()
+                    c.newCall(Request.Builder().url(url).post(body).build()).execute().use {
+                        if (it.isSuccessful) {
+                            sent++
+                            note("Sent $name (${index + 1} of ${uris.size})")
+                        } else {
+                            failed++
+                            note("Failed: $name (${it.code})")
+                        }
+                    }
+                } catch (e: Exception) {
+                    failed++
+                    note("Failed: $name (${e.message})")
                 }
-                val url = "https://$host/upload".toHttpUrl().newBuilder()
-                    .addQueryParameter("name", name).addQueryParameter("code", code).build()
-                note("Sending $name")
-                c.newCall(Request.Builder().url(url).post(body).build()).execute().use {
-                    note(if (it.isSuccessful) "Sent $name" else "Send failed (${it.code})")
-                }
-            } catch (e: Exception) {
-                note("Send failed: ${e.message}")
             }
-        }.start()
+        }
+        if (uris.size > 1) uploader.execute { note("Done: $sent sent, $failed failed") }
     }
 }

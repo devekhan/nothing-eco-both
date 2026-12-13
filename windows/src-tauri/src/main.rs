@@ -145,6 +145,19 @@ fn send_files(paths: Vec<String>, st: TauriState<AppState>) {
 }
 
 #[tauri::command]
+fn to_phone(kind: String, payload: Value, st: TauriState<AppState>) {
+    const ALLOWED: [&str; 5] = ["notif.dismiss", "notif.reply", "sms.threads.get", "sms.thread.get", "sms.send"];
+    if !ALLOWED.contains(&kind.as_str()) {
+        return;
+    }
+    if st.conns.load(Ordering::SeqCst) == 0 {
+        log(&st, "No phone connected".into());
+        return;
+    }
+    let _ = st.tx.send(envelope(&kind, payload));
+}
+
+#[tauri::command]
 fn open_folder() {
     let d = save_dir();
     let _ = std::fs::create_dir_all(&d);
@@ -275,6 +288,11 @@ async fn ws_loop(mut socket: WebSocket, st: AppState) {
 
 fn on_message(st: &AppState, raw: &str) {
     let Ok(v) = serde_json::from_str::<Value>(raw) else { return };
+    let kind = v["type"].as_str().unwrap_or("");
+    if kind.starts_with("notif.") || kind.starts_with("sms.") {
+        let _ = st.app.emit("eco-msg", raw.to_string());
+        return;
+    }
     if v["type"] == "clip.set" {
         if let Some(t) = v["payload"]["text"].as_str() {
             *st.last.lock().unwrap() = hash(t);
@@ -349,8 +367,9 @@ fn main() {
     let (tx, _) = broadcast::channel::<String>(32);
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_notification::init())
         .manage(info)
-        .invoke_handler(tauri::generate_handler![get_pairing, open_folder, send_files])
+        .invoke_handler(tauri::generate_handler![get_pairing, open_folder, send_files, to_phone])
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();

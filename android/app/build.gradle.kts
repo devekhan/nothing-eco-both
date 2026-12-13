@@ -11,8 +11,8 @@ android {
         applicationId = "app.nothingeco"
         minSdk = 29
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.3"
+        versionCode = 5
+        versionName = "0.5"
     }
     buildFeatures { compose = true }
     compileOptions {

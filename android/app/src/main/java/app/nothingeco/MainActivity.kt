@@ -2,6 +2,7 @@ package app.nothingeco
 
 import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -10,6 +11,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -38,10 +40,20 @@ class MainActivity : ComponentActivity() {
     private lateinit var link: Link
     private val notifPerm = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
     private val overlayOk = mutableStateOf(false)
+    private val notifOk = mutableStateOf(false)
+    private val smsOk = mutableStateOf(false)
+    private val smsPerm = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { refresh() }
+
+    private fun refresh() {
+        overlayOk.value = Settings.canDrawOverlays(this)
+        notifOk.value = Settings.Secure.getString(contentResolver, "enabled_notification_listeners")?.contains(packageName) == true
+        smsOk.value = checkSelfPermission(Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED &&
+            checkSelfPermission(Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED
+    }
 
     override fun onResume() {
         super.onResume()
-        overlayOk.value = Settings.canDrawOverlays(this)
+        refresh()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -66,9 +78,14 @@ class MainActivity : ComponentActivity() {
 
     @Suppress("DEPRECATION")
     private fun handleShare(i: Intent?) {
-        if (i?.action != Intent.ACTION_SEND) return
-        i.getStringExtra(Intent.EXTRA_TEXT)?.let { link.sendClip(it) }
-        i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)?.let { link.sendFile(it) }
+        when (i?.action) {
+            Intent.ACTION_SEND -> {
+                i.getStringExtra(Intent.EXTRA_TEXT)?.let { link.sendClip(it) }
+                i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)?.let { link.sendFile(it) }
+            }
+            Intent.ACTION_SEND_MULTIPLE ->
+                i.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)?.let { link.sendFiles(it) }
+        }
     }
 
     private fun scan() {
@@ -83,7 +100,8 @@ class MainActivity : ComponentActivity() {
         var host by remember { mutableStateOf(link.host) }
         var code by remember { mutableStateOf(link.code) }
         var clip by remember { mutableStateOf("") }
-        val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { u -> u?.let { link.sendFile(it) } }
+        val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { l -> if (l.isNotEmpty()) link.sendFiles(l) }
+        val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { l -> if (l.isNotEmpty()) link.sendFiles(l) }
         val state = link.status.value
 
         MaterialTheme(colorScheme = darkColorScheme(primary = Red, background = Color.Black, surface = Color.Black)) {
@@ -109,6 +127,28 @@ class MainActivity : ComponentActivity() {
                         Btn("Disconnect") { link.disconnect() }
                     }
                 }
+                Glass("Notifications") {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) { Label("Show phone notifications on my PC", 12.sp) }
+                        Switch(link.mirror.value, { link.setMirror(it) })
+                    }
+                    if (!notifOk.value) {
+                        Label("Allow notification access so Nothing Eco can see them. If Android says Restricted setting, open App info for Nothing Eco, tap the three dots, choose Allow restricted settings, then try again.", 11.sp, Color.Gray)
+                        Btn("Allow notification access") { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+                    } else {
+                        Label("Ready. You can dismiss and reply from your PC.", 11.sp, Color.Gray)
+                    }
+                }
+                Glass("Text messages") {
+                    if (!smsOk.value) {
+                        Label("Allow SMS and contacts access to read and send text messages from your PC. RCS chats in Google Messages do not appear here, but you can reply to them from the PC's Notifications tab.", 11.sp, Color.Gray)
+                        Btn("Allow SMS access") {
+                            smsPerm.launch(arrayOf(Manifest.permission.READ_SMS, Manifest.permission.SEND_SMS, Manifest.permission.READ_CONTACTS))
+                        }
+                    } else {
+                        Label("Ready.", 11.sp, Color.Gray)
+                    }
+                }
                 Glass("Auto-send copied text") {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.weight(1f)) { Label("Send what I copy to my PC", 12.sp) }
@@ -130,8 +170,9 @@ class MainActivity : ComponentActivity() {
                     Label("Text you copy on your PC lands on this phone's clipboard automatically. Share any text to Nothing Eco to send it.", 11.sp, Color.Gray)
                 }
                 Glass("Files") {
-                    Btn("Choose a file to send") { pick.launch("*/*") }
-                    Label("You can also share photos and videos to Nothing Eco from any app. Files dropped on the PC window arrive in Downloads/Nothing Eco.", 11.sp, Color.Gray)
+                    Btn("Choose photos and videos") { pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }
+                    Btn("Choose files") { pickFiles.launch("*/*") }
+                    Label("Select as many as you like. You can also select several photos or videos in your gallery and share them to Nothing Eco. Keep the app open until a big batch finishes. Files dropped on the PC window arrive in Downloads/Nothing Eco.", 11.sp, Color.Gray)
                 }
                 Glass("Activity") {
                     if (link.log.isEmpty()) Label("Nothing yet. Scan the QR code on your PC to start.", 11.sp, Color.Gray)
