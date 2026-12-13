@@ -16,6 +16,7 @@ import okhttp3.*
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okio.BufferedSink
+import okio.ByteString.Companion.toByteString
 import okio.source
 import org.json.JSONObject
 import java.security.MessageDigest
@@ -67,6 +68,13 @@ class Link(private val ctx: Context) {
     fun setMirror(on: Boolean) {
         mirror.value = on
         prefs.edit().putBoolean("mirror", on).apply()
+    }
+
+    /** Sends raw bytes (video frames). Non-essential frames are dropped when the link is backed up. */
+    fun sendBinary(data: ByteArray, must: Boolean): Boolean {
+        val w = ws ?: return false
+        if (!must && w.queueSize() > 1_500_000) return false
+        return w.send(data.toByteString())
     }
 
     fun send(type: String, payload: JSONObject): Boolean = ws?.send(envelope(type, payload)) ?: false
@@ -187,6 +195,7 @@ class Link(private val ctx: Context) {
 
     private fun lost(g: Int, msg: String?) {
         if (g != gen) return
+        ScreenService.stop()
         if (retry == 0) note(if (msg != null) "Connection lost: $msg" else "Connection closed")
         setStatus("Offline")
         if (!wanted) return
@@ -217,6 +226,9 @@ class Link(private val ctx: Context) {
                 if (t.startsWith("notif.")) NotifService.instance?.onCommand(t, p)
                 else if (t.startsWith("sms.")) SmsBridge.handle(ctx, this, t, p)
                 else if (t.startsWith("call.")) CallControl.handle(ctx, this, t)
+                else if (t == "screen.stop") ScreenService.stop()
+                else if (t == "screen.key") ScreenService.instance?.requestKey()
+                else if (t.startsWith("input.")) ControlService.handle(this, t, p)
             }
         }
     }

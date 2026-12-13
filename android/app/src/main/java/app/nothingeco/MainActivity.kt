@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -43,12 +44,14 @@ class MainActivity : ComponentActivity() {
     private val notifOk = mutableStateOf(false)
     private val smsOk = mutableStateOf(false)
     private val phoneOk = mutableStateOf(false)
+    private val ctlOk = mutableStateOf(false)
     private val phonePerm = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { refresh() }
     private val smsPerm = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { refresh() }
 
     private fun granted(p: String) = checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
 
     private fun refresh() {
+        ctlOk.value = Settings.Secure.getString(contentResolver, "enabled_accessibility_services")?.contains("$packageName/") == true
         phoneOk.value = granted(Manifest.permission.READ_PHONE_STATE) && granted(Manifest.permission.READ_CALL_LOG) &&
             granted(Manifest.permission.ANSWER_PHONE_CALLS)
         overlayOk.value = Settings.canDrawOverlays(this)
@@ -109,6 +112,12 @@ class MainActivity : ComponentActivity() {
         val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { l -> if (l.isNotEmpty()) link.sendFiles(l) }
         val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { l -> if (l.isNotEmpty()) link.sendFiles(l) }
         val state = link.status.value
+        val projLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+            val d = r.data
+            if (r.resultCode == RESULT_OK && d != null) {
+                startForegroundService(Intent(this@MainActivity, ScreenService::class.java).putExtra("code", r.resultCode).putExtra("data", d))
+            }
+        }
 
         MaterialTheme(colorScheme = darkColorScheme(primary = Red, background = Color.Black, surface = Color.Black)) {
             Column(
@@ -153,6 +162,19 @@ class MainActivity : ComponentActivity() {
                         }
                     } else {
                         Label("Ready.", 11.sp, Color.Gray)
+                    }
+                }
+                Glass("Phone screen on PC") {
+                    Label("Show this phone's screen in the Phone screen tab on your PC. Android asks for permission each time. Choose Entire screen.", 11.sp, Color.Gray)
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Btn("Share screen") { projLauncher.launch(getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent()) }
+                        Btn("Stop") { ScreenService.stop() }
+                    }
+                    if (!ctlOk.value) {
+                        Label("To tap and type on the phone from your PC, turn on Nothing Eco remote control in Accessibility settings. If Android says Restricted setting, use Allow restricted settings in App info first.", 11.sp, Color.Gray)
+                        Btn("Open accessibility settings") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                    } else {
+                        Label("Remote control is on.", 11.sp, Color.Gray)
                     }
                 }
                 Glass("Calls") {

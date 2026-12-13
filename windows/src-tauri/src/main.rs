@@ -12,6 +12,7 @@ use axum::{
     Router,
 };
 use axum_server::tls_rustls::RustlsConfig;
+use base64::Engine as _;
 use futures_util::StreamExt;
 use rand::Rng;
 use serde::{Deserialize, Serialize};
@@ -147,8 +148,9 @@ fn send_files(paths: Vec<String>, st: TauriState<AppState>) {
 
 #[tauri::command]
 fn to_phone(kind: String, payload: Value, st: TauriState<AppState>) {
-    const ALLOWED: [&str; 7] = [
+    const ALLOWED: [&str; 13] = [
         "notif.dismiss", "notif.reply", "sms.threads.get", "sms.thread.get", "sms.send", "call.answer", "call.end",
+        "screen.stop", "screen.key", "input.tap", "input.swipe", "input.key", "input.text",
     ];
     if !ALLOWED.contains(&kind.as_str()) {
         return;
@@ -298,6 +300,7 @@ async fn ws_loop(mut socket: WebSocket, st: AppState) {
         tokio::select! {
             msg = socket.recv() => match msg {
                 Some(Ok(Message::Text(t))) => on_message(&st, &t),
+                Some(Ok(Message::Binary(b))) => on_binary(&st, &b),
                 Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
                 _ => {}
             },
@@ -311,10 +314,16 @@ async fn ws_loop(mut socket: WebSocket, st: AppState) {
     log(&st, format!("{device} disconnected"));
 }
 
+/// Screen video from the phone. The window decodes it, so it is passed on as base64.
+fn on_binary(st: &AppState, b: &[u8]) {
+    let s = base64::engine::general_purpose::STANDARD.encode(b);
+    let _ = st.app.emit_to("main", "eco-frame", s);
+}
+
 fn on_message(st: &AppState, raw: &str) {
     let Ok(v) = serde_json::from_str::<Value>(raw) else { return };
     let kind = v["type"].as_str().unwrap_or("");
-    if kind.starts_with("notif.") || kind.starts_with("sms.") || kind.starts_with("call.") {
+    if kind.starts_with("notif.") || kind.starts_with("sms.") || kind.starts_with("call.") || kind.starts_with("screen.") {
         let _ = st.app.emit("eco-msg", raw.to_string());
         return;
     }
