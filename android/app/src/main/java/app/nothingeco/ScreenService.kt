@@ -71,6 +71,7 @@ class ScreenService : Service() {
     @Suppress("DEPRECATION")
     private fun begin(code: Int, data: Intent) {
         val mp = getSystemService(MediaProjectionManager::class.java).getMediaProjection(code, data)
+            ?: throw IllegalStateException("Screen capture was not allowed")
         projection = mp
         mp.registerCallback(object : MediaProjection.Callback() {
             override fun onStop() { shutdown() }
