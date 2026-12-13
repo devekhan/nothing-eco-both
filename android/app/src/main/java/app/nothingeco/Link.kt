@@ -35,6 +35,9 @@ class Link(private val ctx: Context) {
         private set
     var code = ""
         private set
+    var alt = ""
+        private set
+    private var activeHost = ""
 
     private var pin = ""
     private val prefs = ctx.getSharedPreferences("eco", Context.MODE_PRIVATE)
@@ -53,6 +56,7 @@ class Link(private val ctx: Context) {
         host = prefs.getString("host", "") ?: ""
         code = prefs.getString("code", "") ?: ""
         pin = prefs.getString("pin", "") ?: ""
+        alt = prefs.getString("alt", "") ?: ""
     }
 
     fun setAuto(on: Boolean) {
@@ -95,14 +99,16 @@ class Link(private val ctx: Context) {
             note("That QR code is not from Nothing Eco")
             return
         }
-        pair("$h:${u.port}", u.pathSegments.firstOrNull() ?: "", u.getQueryParameter("fp") ?: "")
+        pair("$h:${u.port}", u.pathSegments.firstOrNull() ?: "", u.getQueryParameter("fp") ?: "", u.getQueryParameter("alt") ?: "")
     }
 
-    fun pair(hostPort: String, pairCode: String, fingerprint: String) {
+    /** [altHost] is the PC's Tailscale address. It is tried when the home-network address does not answer. */
+    fun pair(hostPort: String, pairCode: String, fingerprint: String, altHost: String = "") {
         host = hostPort.trim()
+        alt = altHost.trim()
         code = pairCode.trim()
         pin = fingerprint
-        prefs.edit().putString("host", host).putString("code", code).putString("pin", pin).apply()
+        prefs.edit().putString("host", host).putString("code", code).putString("pin", pin).putString("alt", alt).apply()
         connect()
     }
 
@@ -143,15 +149,17 @@ class Link(private val ctx: Context) {
         ws?.cancel()
         setStatus(if (retry == 0) "Connecting" else "Reconnecting")
         try {
+            activeHost = if (alt.isNotEmpty() && retry % 2 == 1) alt else host
             val tm = PinTrust()
             val ssl = SSLContext.getInstance("TLS").apply { init(null, arrayOf(tm), null) }
             val c = OkHttpClient.Builder()
                 .sslSocketFactory(ssl.socketFactory, tm)
                 .hostnameVerifier { _, _ -> true }
+                .connectTimeout(6, TimeUnit.SECONDS)
                 .pingInterval(10, TimeUnit.SECONDS)
                 .build()
             client = c
-            ws = c.newWebSocket(Request.Builder().url("wss://$host/ws").build(), listener(g))
+            ws = c.newWebSocket(Request.Builder().url("wss://$activeHost/ws").build(), listener(g))
         } catch (e: Exception) {
             wanted = false
             setStatus("Offline")
@@ -217,7 +225,7 @@ class Link(private val ctx: Context) {
         val c = client ?: return
         Thread {
             try {
-                val url = "https://$host/dl/$id".toHttpUrl().newBuilder().addQueryParameter("code", code).build()
+                val url = "https://$activeHost/dl/$id".toHttpUrl().newBuilder().addQueryParameter("code", code).build()
                 note("Receiving $name")
                 c.newCall(Request.Builder().url(url).build()).execute().use { r ->
                     if (!r.isSuccessful) {
@@ -297,7 +305,7 @@ class Link(private val ctx: Context) {
                             ctx.contentResolver.openInputStream(uri)!!.source().use { sink.writeAll(it) }
                         }
                     }
-                    val url = "https://$host/upload".toHttpUrl().newBuilder()
+                    val url = "https://$activeHost/upload".toHttpUrl().newBuilder()
                         .addQueryParameter("name", name).addQueryParameter("code", code).build()
                     c.newCall(Request.Builder().url(url).post(body).build()).execute().use {
                         if (it.isSuccessful) {

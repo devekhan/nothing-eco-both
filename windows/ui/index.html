@@ -60,6 +60,7 @@ input{font:inherit;color:var(--fg);background:rgba(0,0,0,.35);border:1px solid r
       <p>Open Nothing Eco on your phone and tap Scan QR code. You only need to do this once.</p>
       <div class="kv"><span>Address</span><b id="addr">...</b></div>
       <div class="kv"><span>Pairing code</span><b id="code">...</b></div>
+      <div class="kv" id="altrow" hidden><span>Tailscale</span><b id="alt"></b></div>
     </section>
     <section class="card">
       <h2>Send files to your phone</h2>
@@ -92,7 +93,7 @@ const h = (tag, props = {}, ...kids) => { const e = document.createElement(tag);
 const toPhone = (kind, payload) => invoke('to_phone', { kind, payload });
 
 // ----- home -----
-invoke('get_pairing').then(p => { $('qr').innerHTML = p.qr; $('addr').textContent = p.address; $('code').textContent = p.code; });
+invoke('get_pairing').then(p => { $('qr').innerHTML = p.qr; $('addr').textContent = p.address; $('code').textContent = p.code; if (p.alt) { $('altrow').hidden = false; $('alt').textContent = p.alt; } });
 listen('eco-log', e => { $('log').prepend(h('div', { textContent: e.payload })); const x = $('empty'); if (x) x.remove(); });
 listen('eco-status', e => { const s = $('status'); s.textContent = e.payload; s.classList.toggle('on', e.payload.startsWith('Connected')); });
 $('open').onclick = () => invoke('open_folder');

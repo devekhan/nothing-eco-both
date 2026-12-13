@@ -51,6 +51,7 @@ struct AppState {
 #[derive(Clone, Serialize)]
 struct PairingInfo {
     address: String,
+    alt: String,
     code: String,
     qr: String,
 }
@@ -384,10 +385,23 @@ fn main() {
     let code = identity.code.clone();
     let ip = local_ip_address::local_ip().map(|i| i.to_string()).unwrap_or_else(|_| "127.0.0.1".into());
     let address = format!("{ip}:{PORT}");
-    let qr = qrcode::QrCode::new(format!("nothingeco://{address}/{code}?fp={}", identity.fp))
+    // If Tailscale is installed, its address (100.64.0.0/10) lets the phone connect over mobile data.
+    let alt = local_ip_address::list_afinet_netifas()
+        .ok()
+        .and_then(|v| {
+            v.into_iter().find_map(|(_, ip)| match ip {
+                std::net::IpAddr::V4(a) if a.octets()[0] == 100 && (a.octets()[1] & 0xC0) == 64 => {
+                    Some(format!("{a}:{PORT}"))
+                }
+                _ => None,
+            })
+        })
+        .unwrap_or_default();
+    let alt_q = if alt.is_empty() { String::new() } else { format!("&alt={alt}") };
+    let qr = qrcode::QrCode::new(format!("nothingeco://{address}/{code}?fp={}{alt_q}", identity.fp))
         .map(|q| q.render::<qrcode::render::svg::Color>().min_dimensions(200, 200).build())
         .unwrap_or_default();
-    let info = PairingInfo { address, code: code.clone(), qr };
+    let info = PairingInfo { address, alt, code: code.clone(), qr };
     let (tx, _) = broadcast::channel::<String>(32);
 
     tauri::Builder::default()
