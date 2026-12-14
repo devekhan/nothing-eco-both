@@ -4,25 +4,27 @@
 <meta charset="utf-8">
 <title>Nothing Eco popup</title>
 <style>
-:root{--red:#d71921;--fg:#f2f2f2;--dim:#9a9a9a;color-scheme:dark}
+:root{--ink:#000;--yellow:#ffd93d;--green:#7cf0a8;--red:#d71921}
 *{box-sizing:border-box}
-html,body{margin:0;background:transparent;overflow:hidden;color:var(--fg);font:13px "Cascadia Mono",Consolas,monospace}
-#stack{display:grid;gap:10px;padding:8px;width:380px}
-.card{background:rgba(18,18,18,.94);border:1px solid rgba(255,255,255,.18);border-radius:24px;padding:14px 16px;display:grid;gap:6px;animation:in .18s ease-out}
-@keyframes in{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
-.top{display:flex;align-items:center;gap:8px;color:var(--dim);font-size:11px}
-.top i{width:8px;height:8px;border-radius:50%;background:var(--red);flex:none}
+html,body{margin:0;background:transparent;overflow:hidden;color:var(--ink);font:600 13px "Cascadia Mono",Consolas,monospace}
+#stack{display:grid;gap:14px;padding:8px 14px 14px 8px;width:380px}
+.card{background:#fff;border:3px solid var(--ink);box-shadow:6px 6px 0 var(--ink);padding:12px 14px;display:grid;gap:6px;animation:in .15s steps(3)}
+.card.call{background:var(--yellow)}
+@keyframes in{from{transform:translate(8px,8px);opacity:.4}to{transform:none;opacity:1}}
+.top{display:flex;align-items:center;gap:8px;font-size:11px;font-weight:800;text-transform:uppercase}
+.top i{width:10px;height:10px;background:var(--red);border:2px solid var(--ink);flex:none}
 .top span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.x{background:none;color:var(--dim);padding:0 4px;font-size:16px;line-height:1}
-b{font-weight:700;overflow-wrap:anywhere}
-.txt{color:#d8d8d8;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.x{background:#fff;color:var(--ink);padding:0 7px;font-size:16px;line-height:1.2;box-shadow:2px 2px 0 var(--ink)}
+b{font-weight:800;overflow-wrap:anywhere}
+.txt{overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .big{font-size:20px}
 .row{display:flex;gap:8px;align-items:center;margin-top:4px}
-button{font:inherit;color:#fff;background:var(--red);border:0;border-radius:99px;padding:8px 16px;cursor:pointer}
-button.ghost{background:rgba(255,255,255,.12)}
-button.light{background:#fff;color:#000}
-button:focus-visible,input:focus-visible{outline:2px solid #fff;outline-offset:2px}
-input{font:inherit;color:var(--fg);background:rgba(0,0,0,.4);border:1px solid rgba(255,255,255,.22);border-radius:99px;padding:8px 12px;flex:1;min-width:0}
+button{font:inherit;font-size:12px;font-weight:800;text-transform:uppercase;color:#fff;background:var(--red);border:3px solid var(--ink);box-shadow:3px 3px 0 var(--ink);padding:7px 14px;border-radius:0;cursor:pointer}
+button:active{transform:translate(3px,3px);box-shadow:none}
+button.ghost{background:#fff;color:var(--ink)}
+button.light{background:var(--green);color:var(--ink)}
+button:focus-visible,input:focus-visible{outline:3px solid #6ec1ff;outline-offset:2px}
+input{font:inherit;font-weight:700;color:var(--ink);background:#fff;border:3px solid var(--ink);border-radius:0;padding:7px 10px;flex:1;min-width:0}
 </style>
 </head>
 <body>
@@ -83,7 +85,7 @@ function callCard(p) {
   } else {
     row.append(h('button', { textContent: 'End call', onclick: () => toPhone('call.end', {}) }));
   }
-  return h('div', { className: 'card' },
+  return h('div', { className: 'card call' },
     h('div', { className: 'top' }, h('i'), h('span', { textContent: p.state === 'ringing' ? 'Incoming call' : 'On a call' })),
     h('b', { className: 'big', textContent: who }),
     p.name && p.number ? h('div', { className: 'txt', textContent: p.number }) : '', row);

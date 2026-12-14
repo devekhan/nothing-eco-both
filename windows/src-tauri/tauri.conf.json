@@ -1,6 +1,6 @@
 {
   "productName": "Nothing Eco",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "identifier": "app.nothingeco.desktop",
   "build": { "frontendDist": "../ui" },
   "app": {
@@ -12,7 +12,7 @@
         "width": 430,
         "height": 760,
         "transparent": true,
-        "theme": "Dark"
+        "theme": "Light"
       },
       {
         "label": "popup",
