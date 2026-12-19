@@ -3,53 +3,54 @@
 <head>
 <meta charset="utf-8">
 <title>Nothing Eco</title>
-<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@700&display=swap" rel="stylesheet">
 <style>
-:root{--ink:#000;--cream:#fff4d6;--yellow:#ffd93d;--pink:#ff8ac2;--blue:#6ec1ff;--green:#7cf0a8;--orange:#ff9f43;--lilac:#c3a6ff;--red:#d71921;color-scheme:light}
+:root{--red:#d71921;--fg:#f4f4f4;--dim:#a2a2a2;color-scheme:dark}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
-html,body{margin:0;background:var(--cream);color:var(--ink);font:600 14px/1.45 "Cascadia Mono",Consolas,monospace}
-main{padding:20px;display:grid;gap:16px}
+html,body{margin:0;background:transparent;color:var(--fg);font:13px/1.5 "Cascadia Mono",Consolas,monospace}
+main{padding:22px;display:grid;gap:16px}
 header{display:flex;align-items:center;gap:12px}
-.dot{display:none}
-h1{font:700 22px "Space Grotesk","Arial Black",sans-serif;margin:0;background:var(--ink);color:#fff;padding:4px 12px;text-transform:uppercase;letter-spacing:1px;box-shadow:4px 4px 0 var(--red)}
-header::after{content:"";flex:1;order:1}
-#status{order:2;border:3px solid var(--ink);background:#fff;padding:3px 10px;box-shadow:3px 3px 0 var(--ink);font-weight:800;text-transform:uppercase;font-size:11px}
-#status.on{background:var(--green)}
-nav{display:flex;gap:10px;flex-wrap:wrap}
-nav button{background:#fff;color:var(--ink);padding:7px 12px}
-nav button.on{background:var(--yellow)}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--red);flex:none}
+h1{margin:0;flex:1;line-height:0}
+#status{display:flex;align-items:center;gap:8px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.08);border-radius:99px;padding:5px 12px;font-size:11px;text-transform:uppercase;letter-spacing:1px;font-weight:700}
+#status::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--dim)}
+#status.on::before{background:var(--red)}
+nav{display:flex;gap:8px;flex-wrap:wrap}
+nav button{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.28);color:var(--fg);padding:7px 14px;font-size:11px;text-transform:uppercase;letter-spacing:1px}
+nav button.on{background:var(--red);border-color:var(--red)}
 .tab{display:grid;gap:16px}
-.card,.item{background:#fff;border:3px solid var(--ink);box-shadow:6px 6px 0 var(--ink);padding:16px;border-radius:0}
-.card.y{background:var(--yellow)}.card.g{background:var(--green)}.card.b{background:var(--blue)}.card.p{background:var(--pink)}.card.l{background:var(--lilac)}.card.o{background:var(--orange)}
-.item{display:grid;gap:6px;padding:12px;box-shadow:4px 4px 0 var(--ink)}
-.item.click{cursor:pointer}.item.click:hover{background:var(--yellow)}
-.item .app,.snip{color:#222;font-size:11px}
+.card,.item{background:linear-gradient(135deg,rgba(255,255,255,.14),rgba(255,255,255,.04));border:1px solid rgba(255,255,255,.2);border-radius:28px;padding:18px;backdrop-filter:blur(26px) saturate(140%);box-shadow:0 10px 30px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.22)}
+.item{display:grid;gap:6px;padding:14px;border-radius:22px}
+.item.click{cursor:pointer}.item.click:hover{background:linear-gradient(135deg,rgba(255,255,255,.22),rgba(255,255,255,.08))}
+.item .app,.snip{color:var(--dim);font-size:11px}
 .item div{overflow-wrap:anywhere}
-.card h2{display:inline-block;margin:0 0 12px;background:var(--ink);color:#fff;padding:3px 8px;font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:1px}
-#qr{width:190px;margin:0 auto 14px;background:#fff;border:3px solid var(--ink);box-shadow:4px 4px 0 var(--ink);padding:10px}
+.cliptxt{display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;white-space:pre-wrap}
+.card h2{margin:0 0 6px;line-height:0;display:flex;align-items:center;gap:10px}
+.card h2::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--red);flex:none}
+.desc{color:var(--dim);font-size:12px;margin:0 0 14px}
+#qr{width:190px;margin:0 auto 14px;background:#fff;border-radius:20px;padding:10px}
 #qr svg{display:block;width:100%;height:auto}
-.kv{display:flex;justify-content:space-between;padding:5px 0;border-top:3px solid var(--ink)}
-.kv b{font-weight:800;letter-spacing:2px}
-p{margin:0 0 12px;font-size:12px;line-height:1.5}
-button{font:inherit;font-size:12px;font-weight:800;text-transform:uppercase;color:#fff;background:var(--red);border:3px solid var(--ink);box-shadow:3px 3px 0 var(--ink);padding:8px 14px;border-radius:0;cursor:pointer}
-button:active{transform:translate(3px,3px);box-shadow:none}
-button.ghost{background:#fff;color:var(--ink)}
-button:focus-visible,input:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
-input{font:inherit;font-weight:700;color:var(--ink);background:#fff;border:3px solid var(--ink);border-radius:0;padding:8px 10px;flex:1;min-width:0}
+.kv{display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-top:1px dotted rgba(255,255,255,.3)}
+.kv b{font-weight:600;letter-spacing:1px;text-align:right;overflow-wrap:anywhere}
+p{margin:0 0 12px;color:var(--dim);font-size:12px;line-height:1.5}
+button{font:inherit;font-size:11px;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:#fff;background:var(--red);border:1px solid var(--red);border-radius:99px;padding:9px 18px;cursor:pointer;transition:transform .08s}
+button:active{transform:scale(.96)}
+button.ghost{background:rgba(255,255,255,.1);border-color:rgba(255,255,255,.4)}
+button:focus-visible,input:focus-visible{outline:2px solid #fff;outline-offset:2px}
+input{font:inherit;color:var(--fg);background:rgba(0,0,0,.35);border:1px solid rgba(255,255,255,.25);border-radius:99px;padding:9px 14px;flex:1;min-width:0}
 .row{display:flex;gap:8px;align-items:center}
-#drop{border:3px dashed var(--ink);background:#fff;padding:26px 12px;text-align:center;font-weight:800;margin-bottom:12px}
-#drop.hot{background:var(--pink)}
-#log{display:grid;gap:6px;background:#fff;border:3px solid var(--ink);padding:8px;font-size:12px;max-height:150px;overflow:auto}
+#drop{border:1.5px dashed rgba(255,255,255,.35);border-radius:22px;padding:26px 12px;text-align:center;color:var(--dim);margin-bottom:12px;transition:border-color .15s,color .15s,background .15s}
+#drop.hot{border-color:var(--red);color:var(--fg);background:rgba(215,25,33,.12)}
+#log{display:grid;gap:6px;color:#d4d4d4;font-size:12px;max-height:150px;overflow:auto}
 .screenbox{display:grid;gap:10px;justify-items:center}
-#cv{max-width:100%;max-height:520px;background:#000;border:3px solid var(--ink);box-shadow:5px 5px 0 var(--ink);cursor:pointer;touch-action:none}
+#cv{max-width:100%;max-height:520px;border-radius:20px;background:#000;border:1px solid rgba(255,255,255,.25);cursor:pointer;touch-action:none}
 .bar{display:flex;gap:8px;flex-wrap:wrap;width:100%}
-.meter{height:16px;border:3px solid var(--ink);background:#fff}
-.meter i{display:block;height:100%;background:var(--red)}
-#ml{display:grid;gap:8px;max-height:380px;overflow:auto;padding:6px 6px 6px 0}
-.bub{max-width:80%;padding:7px 11px;border:3px solid var(--ink);overflow-wrap:anywhere;font-size:13px}
-.bub.in{background:#fff;justify-self:start}
-.bub.out{background:var(--green);justify-self:end}
+.meter{height:6px;border-radius:9px;background:rgba(255,255,255,.14);overflow:hidden}
+.meter i{display:block;height:100%;background:var(--red);transition:width .3s}
+#ml{display:grid;gap:6px;max-height:380px;overflow:auto;padding:4px 0}
+.bub{max-width:80%;padding:8px 13px;border-radius:18px;overflow-wrap:anywhere;font-size:13px}
+.bub.in{background:rgba(255,255,255,.12);justify-self:start}
+.bub.out{background:var(--red);justify-self:end}
 </style>
 </head>
 <body>
@@ -61,39 +62,55 @@ input{font:inherit;font-weight:700;color:var(--ink);background:#fff;border:3px s
     <button data-t="msgs">Messages</button>
     <button data-t="screen">Phone screen</button>
     <button data-t="hp">Headphones</button>
+    <button data-t="clip">Clipboard</button>
   </nav>
 
   <div id="home" class="tab">
-    <section class="card y">
+    <section class="card">
       <h2>Connect your phone</h2>
+      <p class="desc">Pair once with a QR code. After that your phone reconnects by itself whenever both are on.</p>
       <div id="qr"></div>
       <p>Open Nothing Eco on your phone and tap Scan QR code. You only need to do this once.</p>
       <div class="kv"><span>Address</span><b id="addr">...</b></div>
       <div class="kv"><span>Pairing code</span><b id="code">...</b></div>
       <div class="kv" id="altrow" hidden><span>Tailscale</span><b id="alt"></b></div>
     </section>
-    <section class="card g">
+    <section class="card">
+      <h2>Your phone</h2>
+      <p class="desc">Live status from your connected phone. Press Find my phone and it rings at full volume, even on silent.</p>
+      <div class="kv"><span>Device</span><b id="pname">Not connected</b></div>
+      <div class="kv"><span>Battery</span><b id="pbat">...</b></div>
+      <div class="meter"><i id="pbar" style="width:0"></i></div>
+      <div class="row" style="margin-top:14px"><button id="ring">Find my phone</button><button class="ghost" id="unring">Stop ringing</button></div>
+    </section>
+    <section class="card">
       <h2>Send files to your phone</h2>
+      <p class="desc">Drag any file onto this window and it lands in your phone's Downloads/Nothing Eco folder.</p>
       <div id="drop">Drop files here</div>
       <p>Files from your phone are saved in Downloads, in a folder called Nothing Eco.</p>
       <button id="open">Open folder</button>
     </section>
     <section class="card">
       <h2>Activity</h2>
+      <p class="desc">A live log of what Nothing Eco is doing: clipboard, files and connection changes.</p>
       <div id="log"><div id="empty">Nothing yet. Copy some text to try it.</div></div>
     </section>
   </div>
 
-  <div id="notifs" class="tab" hidden><div id="nl"></div></div>
+  <div id="notifs" class="tab" hidden>
+    <p class="desc">Notifications from your phone appear here and as popups. Dismiss them, or reply to chats like WhatsApp and Messages.</p>
+    <div id="nl"></div>
+  </div>
 
   <div id="hp" class="tab" hidden>
-    <section class="card b"><h2>Connected to your phone</h2><div id="hp-phone" style="display:grid;gap:10px"></div></section>
-    <section class="card p"><h2>Connected to this PC</h2><div id="hp-pc" style="display:grid;gap:10px"></div></section>
+    <p class="desc">Shows Bluetooth headphones connected to your phone or to this PC, with battery level when the headphones share it.</p>
+    <section class="card"><h2>Connected to your phone</h2><div id="hp-phone" style="display:grid;gap:10px"></div></section>
+    <section class="card"><h2>Connected to this PC</h2><div id="hp-pc" style="display:grid;gap:10px"></div></section>
     <p>Battery levels appear only when the headphones share them with Android or Windows.</p>
   </div>
 
   <div id="screen" class="tab" hidden>
-    <section class="card l screenbox">
+    <section class="card screenbox">
       <p id="sinfo">On your phone, open Nothing Eco and tap Share screen. Then click, drag and scroll on the picture below.</p>
       <canvas id="cv" width="360" height="800"></canvas>
       <div class="bar">
@@ -108,9 +125,15 @@ input{font:inherit;font-weight:700;color:var(--ink);background:#fff;border:3px s
     </section>
   </div>
 
+  <div id="clip" class="tab" hidden>
+    <p class="desc">Everything you copy on this PC or your phone while connected is kept here. Press Copy to put an old item back on your clipboard, which also sends it to your phone.</p>
+    <div id="cl" style="display:grid;gap:10px"></div>
+  </div>
+
   <div id="msgs" class="tab" hidden>
+    <p class="desc">Read and send text messages from your PC. RCS chats are not included, but you can reply to them from Notifications.</p>
     <div id="threads"></div>
-    <section id="conv" class="card g" hidden>
+    <section id="conv" class="card" hidden>
       <div class="row"><button class="ghost" id="back">Back</button><b id="ctitle"></b></div>
       <div id="ml"></div>
       <div class="row"><input id="sin" placeholder="Text message"><button id="ssend">Send</button></div>
@@ -118,6 +141,29 @@ input{font:inherit;font-weight:700;color:var(--ink);background:#fff;border:3px s
   </div>
 </main>
 <script>
+const GLYPHS = {"A": ".###.|#...#|#...#|#####|#...#|#...#|#...#", "B": "####.|#...#|#...#|####.|#...#|#...#|####.", "C": ".###.|#...#|#....|#....|#....|#...#|.###.", "D": "####.|#...#|#...#|#...#|#...#|#...#|####.", "E": "#####|#....|#....|####.|#....|#....|#####", "F": "#####|#....|#....|####.|#....|#....|#....", "G": ".###.|#...#|#....|#.###|#...#|#...#|.####", "H": "#...#|#...#|#...#|#####|#...#|#...#|#...#", "I": ".###.|..#..|..#..|..#..|..#..|..#..|.###.", "J": "..###|...#.|...#.|...#.|...#.|#..#.|.##..", "K": "#...#|#..#.|#.#..|##...|#.#..|#..#.|#...#", "L": "#....|#....|#....|#....|#....|#....|#####", "M": "#...#|##.##|#.#.#|#.#.#|#...#|#...#|#...#", "N": "#...#|##..#|#.#.#|#..##|#...#|#...#|#...#", "O": ".###.|#...#|#...#|#...#|#...#|#...#|.###.", "P": "####.|#...#|#...#|####.|#....|#....|#....", "Q": ".###.|#...#|#...#|#...#|#.#.#|#..#.|.##.#", "R": "####.|#...#|#...#|####.|#.#..|#..#.|#...#", "S": ".####|#....|#....|.###.|....#|....#|####.", "T": "#####|..#..|..#..|..#..|..#..|..#..|..#..", "U": "#...#|#...#|#...#|#...#|#...#|#...#|.###.", "V": "#...#|#...#|#...#|#...#|#...#|.#.#.|..#..", "W": "#...#|#...#|#...#|#.#.#|#.#.#|##.##|#...#", "X": "#...#|#...#|.#.#.|..#..|.#.#.|#...#|#...#", "Y": "#...#|#...#|.#.#.|..#..|..#..|..#..|..#..", "Z": "#####|....#|...#.|..#..|.#...|#....|#####", "0": ".###.|#...#|#..##|#.#.#|##..#|#...#|.###.", "1": "..#..|.##..|..#..|..#..|..#..|..#..|.###.", "2": ".###.|#...#|....#|...#.|..#..|.#...|#####", "3": "####.|....#|....#|.###.|....#|....#|####.", "4": "...#.|..##.|.#.#.|#..#.|#####|...#.|...#.", "5": "#####|#....|####.|....#|....#|#...#|.###.", "6": "..##.|.#...|#....|####.|#...#|#...#|.###.", "7": "#####|....#|...#.|..#..|.#...|.#...|.#...", "8": ".###.|#...#|#...#|.###.|#...#|#...#|.###.", "9": ".###.|#...#|#...#|.####|....#|...#.|.##..", " ": ".....|.....|.....|.....|.....|.....|.....", ".": ".....|.....|.....|.....|.....|.##..|.##..", ":": ".....|.##..|.##..|.....|.##..|.##..|.....", "-": ".....|.....|.....|#####|.....|.....|.....", "%": "##..#|##..#|...#.|..#..|.#...|#..##|#..##", "+": ".....|..#..|..#..|#####|..#..|..#..|.....", "!": "..#..|..#..|..#..|..#..|..#..|.....|..#..", ",": ".....|.....|.....|.....|.##..|..#..|.#...", ">": "#....|.#...|..#..|...#.|..#..|.#...|#....", "/": "....#|....#|...#.|..#..|.#...|#....|#...."};
+
+function dots(text, cell) {
+  const t = text.toUpperCase(), NS = 'http://www.w3.org/2000/svg';
+  const w = t.length * 6 - 1, svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('width', w * cell); svg.setAttribute('height', 7 * cell);
+  svg.setAttribute('viewBox', '0 0 ' + w + ' 7'); svg.setAttribute('aria-hidden', 'true');
+  svg.style.fill = 'currentColor'; svg.style.verticalAlign = 'middle';
+  let x = 0;
+  for (const ch of t) {
+    (GLYPHS[ch] || GLYPHS[' ']).split('|').forEach((row, r) => [...row].forEach((v, c) => {
+      if (v !== '#') return;
+      const k = document.createElementNS(NS, 'circle');
+      k.setAttribute('cx', x + c + 0.5); k.setAttribute('cy', r + 0.5); k.setAttribute('r', '0.38'); svg.append(k);
+    }));
+    x += 6;
+  }
+  return svg;
+}
+function dotify(el, cell) { const t = el.textContent.trim(); el.setAttribute('aria-label', t); el.replaceChildren(dots(t, cell)); }
+document.querySelectorAll('h1').forEach(el => dotify(el, 4));
+document.querySelectorAll('.card h2').forEach(el => dotify(el, 2.4));
+
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 const $ = id => document.getElementById(id);
@@ -127,7 +173,12 @@ const toPhone = (kind, payload) => invoke('to_phone', { kind, payload });
 // ----- home -----
 invoke('get_pairing').then(p => { $('qr').innerHTML = p.qr; $('addr').textContent = p.address; $('code').textContent = p.code; if (p.alt) { $('altrow').hidden = false; $('alt').textContent = p.alt; } });
 listen('eco-log', e => { $('log').prepend(h('div', { textContent: e.payload })); const x = $('empty'); if (x) x.remove(); });
-listen('eco-status', e => { const s = $('status'); s.textContent = e.payload; s.classList.toggle('on', e.payload.startsWith('Connected')); });
+listen('eco-status', e => {
+  const s = $('status'); s.textContent = e.payload; s.classList.toggle('on', e.payload.startsWith('Connected'));
+  if (!e.payload.startsWith('Connected')) { $('pname').textContent = 'Not connected'; $('pbat').textContent = '...'; $('pbar').style.width = '0'; }
+});
+$('ring').onclick = () => toPhone('phone.ring', {});
+$('unring').onclick = () => toPhone('phone.stop', {});
 $('open').onclick = () => invoke('open_folder');
 window.__TAURI__.webview.getCurrentWebview().onDragDropEvent(e => {
   const t = e.payload.type;
@@ -214,6 +265,11 @@ listen('eco-msg', e => {
     case 'notif.remove': notifs.delete(p.key); renderN(); break;
     case 'sms.threads': if (!cur) renderThreads(p.threads || []); break;
     case 'sms.thread': renderThread(p); break;
+    case 'phone.state':
+      $('pname').textContent = p.name;
+      $('pbat').textContent = (p.battery >= 0 ? p.battery + '%' : 'unknown') + (p.charging ? ' · charging' : '');
+      $('pbar').style.width = Math.max(0, p.battery) + '%';
+      break;
     case 'hp.state': renderList('hp-phone', p.devices || [], 'No Bluetooth audio device is connected to your phone.'); break;
     case 'screen.state':
       $('sinfo').textContent = p.state === 'started'
@@ -225,6 +281,27 @@ listen('eco-msg', e => {
   }
 });
 renderN();
+
+// ----- clipboard history -----
+const clips = [];
+function renderClips() {
+  const box = $('cl'); box.replaceChildren();
+  if (!clips.length) box.append(h('p', { textContent: 'Nothing copied yet while connected.' }));
+  for (const c of clips) {
+    box.append(h('div', { className: 'item' },
+      h('div', { className: 'app', textContent: (c.from === 'phone' ? 'From phone' : 'From PC') + ' · ' + new Date(c.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }),
+      h('div', { className: 'cliptxt', textContent: c.text }),
+      h('div', { className: 'row' }, h('button', { className: 'ghost', textContent: 'Copy', onclick: () => navigator.clipboard.writeText(c.text).catch(() => {}) }))));
+  }
+}
+listen('eco-clip', e => {
+  let m; try { m = JSON.parse(e.payload); } catch (x) { return; }
+  if (!m.text) return;
+  const i = clips.findIndex(c => c.text === m.text); if (i >= 0) clips.splice(i, 1);
+  clips.unshift({ text: m.text, from: m.from, ts: Date.now() }); if (clips.length > 25) clips.pop();
+  renderClips();
+});
+renderClips();
 
 // ----- headphones -----
 function hpRow(d) {

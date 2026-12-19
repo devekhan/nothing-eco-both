@@ -148,9 +148,10 @@ fn send_files(paths: Vec<String>, st: TauriState<AppState>) {
 
 #[tauri::command]
 fn to_phone(kind: String, payload: Value, st: TauriState<AppState>) {
-    const ALLOWED: [&str; 14] = [
+    const ALLOWED: [&str; 16] = [
         "notif.dismiss", "notif.reply", "sms.threads.get", "sms.thread.get", "sms.send", "call.answer", "call.end",
         "screen.stop", "screen.key", "input.tap", "input.swipe", "input.key", "input.text", "hp.get",
+        "phone.ring", "phone.stop",
     ];
     if !ALLOWED.contains(&kind.as_str()) {
         return;
@@ -241,6 +242,7 @@ fn watch_clipboard(st: AppState) {
         };
         if changed && st.conns.load(Ordering::SeqCst) > 0 {
             let _ = st.tx.send(envelope("clip.set", json!({ "text": t })));
+            let _ = st.app.emit("eco-clip", json!({ "from": "pc", "text": t }).to_string());
             log(&st, format!("PC to phone: {}", t.chars().take(40).collect::<String>()));
         }
     });
@@ -348,13 +350,14 @@ fn on_binary(st: &AppState, b: &[u8]) {
 fn on_message(st: &AppState, raw: &str) {
     let Ok(v) = serde_json::from_str::<Value>(raw) else { return };
     let kind = v["type"].as_str().unwrap_or("");
-    if kind.starts_with("notif.") || kind.starts_with("sms.") || kind.starts_with("call.") || kind.starts_with("screen.") || kind.starts_with("hp.") {
+    if kind.starts_with("notif.") || kind.starts_with("sms.") || kind.starts_with("call.") || kind.starts_with("screen.") || kind.starts_with("hp.") || kind.starts_with("phone.") {
         let _ = st.app.emit("eco-msg", raw.to_string());
         return;
     }
     if v["type"] == "clip.set" {
         if let Some(t) = v["payload"]["text"].as_str() {
             *st.last.lock().unwrap() = hash(t);
+            let _ = st.app.emit("eco-clip", json!({ "from": "phone", "text": t }).to_string());
             set_clipboard(t.to_string());
             log(st, format!("Phone to PC: {}", t.chars().take(40).collect::<String>()));
         }

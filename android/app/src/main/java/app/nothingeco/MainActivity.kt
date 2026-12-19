@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.media.projection.MediaProjectionManager
 import android.os.Build
+import android.view.WindowManager
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
@@ -15,6 +16,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -30,13 +32,16 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -44,18 +49,12 @@ import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 
-private val Ink = Color.Black
-private val Cream = Color(0xFFFFF4D6)
-private val Yellow = Color(0xFFFFD93D)
-private val Pink = Color(0xFFFF8AC2)
-private val Blue = Color(0xFF6EC1FF)
-private val Green = Color(0xFF7CF0A8)
-private val Orange = Color(0xFFFF9F43)
-private val Lilac = Color(0xFFC3A6FF)
 private val Red = Color(0xFFD71921)
+private val Dim = Color(0xFFB4B4B4)
 
 class MainActivity : ComponentActivity() {
     private lateinit var link: Link
+    private var blurOk = false
     private val notifPerm = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
     private val overlayOk = mutableStateOf(false)
     private val notifOk = mutableStateOf(false)
@@ -89,9 +88,12 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val clear = android.graphics.Color.TRANSPARENT
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.light(clear, clear),
-            navigationBarStyle = SystemBarStyle.light(clear, clear),
+            statusBarStyle = SystemBarStyle.dark(clear),
+            navigationBarStyle = SystemBarStyle.dark(clear),
         )
+        // Real glass: the system blurs whatever is behind this window (wallpaper or other apps).
+        blurOk = Build.VERSION.SDK_INT >= 31 && getSystemService(WindowManager::class.java).isCrossWindowBlurEnabled
+        if (blurOk) window.setBackgroundBlurRadius(90)
         link = (application as EcoApp).link
         if (Build.VERSION.SDK_INT >= 33) notifPerm.launch(Manifest.permission.POST_NOTIFICATIONS)
         try {
@@ -143,22 +145,23 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        MaterialTheme(colorScheme = lightColorScheme(primary = Ink)) {
+        MaterialTheme(colorScheme = darkColorScheme(primary = Red, background = Color.Black, surface = Color.Black)) {
             Column(
-                Modifier.fillMaxSize().background(Cream).systemBarsPadding()
-                    .verticalScroll(rememberScrollState()).padding(18.dp),
+                Modifier.fillMaxSize()
+                    .background(if (blurOk) Color(0x8A000000) else Color(0xF2101010))
+                    .systemBarsPadding().verticalScroll(rememberScrollState()).padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.background(Ink).padding(horizontal = 12.dp, vertical = 6.dp)) {
-                        Label("NOTHING ECO", 20.sp, Color.White, true)
-                    }
+                    Box(Modifier.size(10.dp).background(Red, CircleShape))
+                    Spacer(Modifier.width(10.dp))
+                    DotText("Nothing Eco", 3.dp)
                     Spacer(Modifier.weight(1f))
-                    Tag(state.uppercase(), if (state == "Connected") Green else Color.White)
+                    StatusPill(state)
                 }
-                Glass("Connect to PC", Yellow) {
+                Glass("Connect to PC", "Pair once with a QR code. After that your phone reconnects by itself whenever your PC is on.") {
                     Btn("Scan QR code", primary = true) { scan() }
-                    Label("Open Nothing Eco on your PC and scan the code in its window. Pairing is saved, so you only do this once.", 12.sp)
+                    Label("Open Nothing Eco on your PC and scan the code in its window.", 12.sp, Dim)
                     Field(host, { host = it }, "PC address, e.g. 192.168.1.5:8765")
                     Field(code, { code = it }, "Pairing code")
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -166,140 +169,208 @@ class MainActivity : ComponentActivity() {
                         Btn("Disconnect") { link.disconnect() }
                     }
                 }
-                Glass("Notifications", Blue) {
+                Glass("Notifications", "See your phone's notifications on your PC, then dismiss them or reply from there.") {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.weight(1f)) { Label("Show phone notifications on my PC", 13.sp, Ink, true) }
+                        Box(Modifier.weight(1f)) { Label("Show phone notifications on my PC", 13.sp, Color.White, true) }
                         Toggle(link.mirror.value) { link.setMirror(it) }
                     }
                     if (!notifOk.value) {
-                        Label("Allow notification access so Nothing Eco can see them. If Android says Restricted setting, open App info for Nothing Eco, tap the three dots, choose Allow restricted settings, then try again.", 12.sp)
+                        Label("Allow notification access so Nothing Eco can see them. If Android says Restricted setting, open App info for Nothing Eco, tap the three dots, choose Allow restricted settings, then try again.", 12.sp, Dim)
                         Btn("Allow notification access", primary = true) { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
                     } else {
-                        Label("Ready. You can dismiss and reply from your PC.", 12.sp)
+                        Label("Ready. You can dismiss and reply from your PC.", 12.sp, Dim)
                     }
                 }
-                Glass("Text messages", Green) {
+                Glass("Text messages", "Read and send SMS from your PC. RCS chats show up as notifications instead, and you can reply to those too.") {
                     if (!smsOk.value) {
-                        Label("Allow SMS and contacts access to read and send text messages from your PC. RCS chats in Google Messages do not appear here, but you can reply to them from the PC's Notifications tab.", 12.sp)
+                        Label("Allow SMS and contacts access to use this.", 12.sp, Dim)
                         Btn("Allow SMS access", primary = true) {
                             smsPerm.launch(arrayOf(Manifest.permission.READ_SMS, Manifest.permission.SEND_SMS, Manifest.permission.READ_CONTACTS))
                         }
                     } else {
-                        Label("Ready.", 12.sp)
+                        Label("Ready.", 12.sp, Dim)
                     }
                 }
-                Glass("Phone screen on PC", Lilac) {
-                    Label("Show this phone's screen in the Phone screen tab on your PC. Android asks for permission each time. Choose Entire screen.", 12.sp)
+                Glass("Phone screen on PC", "Watch this phone on your PC and control it with the mouse and keyboard. Android asks for permission each time you share.") {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Btn("Share screen", primary = true) { projLauncher.launch(getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent()) }
                         Btn("Stop") { ScreenService.stop() }
                     }
+                    Label("Choose Entire screen when Android asks.", 12.sp, Dim)
                     if (!ctlOk.value) {
-                        Label("To tap and type on the phone from your PC, turn on Nothing Eco remote control in Accessibility settings. If Android says Restricted setting, use Allow restricted settings in App info first.", 12.sp)
+                        Label("To tap and type from your PC, turn on Nothing Eco remote control in Accessibility settings. If Android says Restricted setting, use Allow restricted settings in App info first.", 12.sp, Dim)
                         Btn("Open accessibility settings") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
                     } else {
-                        Label("Remote control is on.", 12.sp, Ink, true)
+                        Label("Remote control is on.", 12.sp, Color.White, true)
                     }
                 }
-                Glass("Headphones", Orange) {
+                Glass("Headphones", "See which Bluetooth headphones are connected to this phone, and their battery, on your PC.") {
                     if (!btOk.value) {
-                        Label("Allow Bluetooth access so your PC can show which headphones are connected to this phone and their battery.", 12.sp)
                         Btn("Allow Bluetooth access", primary = true) { btPerm.launch(Manifest.permission.BLUETOOTH_CONNECT) }
                     } else {
-                        Label("Ready. Open the Headphones tab on your PC.", 12.sp)
+                        Label("Ready. Open the Headphones tab on your PC.", 12.sp, Dim)
                     }
                 }
-                Glass("Calls", Pink) {
+                Glass("Calls", "Incoming calls pop up on your PC with Answer and Decline buttons. Call audio stays on your phone or your headphones.") {
                     if (!phoneOk.value) {
-                        Label("Allow phone access to see incoming calls on your PC and answer or decline from there. Call audio stays on your phone or your Nothing Headphone.", 12.sp)
                         Btn("Allow phone access", primary = true) {
                             phonePerm.launch(arrayOf(Manifest.permission.READ_PHONE_STATE, Manifest.permission.READ_CALL_LOG, Manifest.permission.ANSWER_PHONE_CALLS, Manifest.permission.READ_CONTACTS))
                         }
                     } else {
-                        Label("Ready. Calls pop up on your PC while it is connected.", 12.sp)
+                        Label("Ready. Calls pop up on your PC while it is connected.", 12.sp, Dim)
                     }
                 }
-                Glass("Auto-send copied text", Yellow) {
+                Glass("Find my phone", "Press Find my phone on your PC and this phone rings at full volume for 30 seconds, even on silent.") {
+                    Btn("Stop ringing") { FindPhone.stop() }
+                }
+                Glass("Auto-send copied text", "Whatever you copy on this phone is sent to your PC without opening the app.") {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.weight(1f)) { Label("Send what I copy to my PC", 13.sp, Ink, true) }
+                        Box(Modifier.weight(1f)) { Label("Send what I copy to my PC", 13.sp, Color.White, true) }
                         Toggle(link.autoSend.value) { link.setAuto(it) }
                     }
                     if (!overlayOk.value) {
-                        Label("Android only lets an app read the clipboard while it has focus. Allow display over other apps so Nothing Eco can do that for a split second after each copy.", 12.sp)
+                        Label("Android only lets an app read the clipboard while it has focus. Allow display over other apps so Nothing Eco can do that for a split second after each copy.", 12.sp, Dim)
                         Btn("Allow display over other apps", primary = true) {
                             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
                         }
                     } else {
-                        Label("Ready. Android shows a small pasted-from-clipboard message each time.", 12.sp)
+                        Label("Ready. Android shows a small pasted-from-clipboard message each time.", 12.sp, Dim)
                     }
-                    Label("You can also select text in any app and tap Send to PC in the selection menu.", 12.sp)
+                    Label("You can also select text in any app and tap Send to PC in the selection menu.", 12.sp, Dim)
                 }
-                Glass("Clipboard", Color.White) {
+                Glass("Clipboard", "Send text to your PC by hand. Text you copy on the PC arrives here automatically.") {
                     Field(clip, { clip = it }, "Text to send", singleLine = false)
                     Btn("Send to PC", primary = true) { link.sendClip(clip) }
-                    Label("Text you copy on your PC lands on this phone's clipboard automatically. Share any text to Nothing Eco to send it.", 12.sp)
                 }
-                Glass("Files", Green) {
+                Glass("Files", "Send photos, videos and files to your PC. Files you drop on the PC window arrive in Downloads/Nothing Eco.") {
                     Btn("Choose photos and videos", primary = true) { pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }
                     Btn("Choose files") { pickFiles.launch("*/*") }
-                    Label("Select as many as you like. You can also select several photos or videos in your gallery and share them to Nothing Eco. Keep the app open until a big batch finishes. Files dropped on the PC window arrive in Downloads/Nothing Eco.", 12.sp)
+                    Label("Select as many as you like. You can also share several photos or videos to Nothing Eco from your gallery. Keep the app open until a big batch finishes.", 12.sp, Dim)
                 }
-                Glass("Activity", Color.White) {
-                    if (link.log.isEmpty()) Label("Nothing yet. Scan the QR code on your PC to start.", 12.sp)
-                    link.log.take(8).forEach { Label("> $it", 12.sp) }
+                Glass("Activity", "What Nothing Eco has been doing lately.") {
+                    if (link.log.isEmpty()) Label("Nothing yet. Scan the QR code on your PC to start.", 12.sp, Dim)
+                    link.log.take(8).forEach { Label("> $it", 12.sp, Color.White) }
                 }
             }
         }
     }
 }
 
-// ---------- Neo-Brutalism building blocks: flat colour, thick black borders, hard offset shadows ----------
+// ---------- Glass + Nothing building blocks ----------
+
+private val GLYPHS: Map<Char, String> = mapOf(
+    'A' to ".###.|#...#|#...#|#####|#...#|#...#|#...#",
+    'B' to "####.|#...#|#...#|####.|#...#|#...#|####.",
+    'C' to ".###.|#...#|#....|#....|#....|#...#|.###.",
+    'D' to "####.|#...#|#...#|#...#|#...#|#...#|####.",
+    'E' to "#####|#....|#....|####.|#....|#....|#####",
+    'F' to "#####|#....|#....|####.|#....|#....|#....",
+    'G' to ".###.|#...#|#....|#.###|#...#|#...#|.####",
+    'H' to "#...#|#...#|#...#|#####|#...#|#...#|#...#",
+    'I' to ".###.|..#..|..#..|..#..|..#..|..#..|.###.",
+    'J' to "..###|...#.|...#.|...#.|...#.|#..#.|.##..",
+    'K' to "#...#|#..#.|#.#..|##...|#.#..|#..#.|#...#",
+    'L' to "#....|#....|#....|#....|#....|#....|#####",
+    'M' to "#...#|##.##|#.#.#|#.#.#|#...#|#...#|#...#",
+    'N' to "#...#|##..#|#.#.#|#..##|#...#|#...#|#...#",
+    'O' to ".###.|#...#|#...#|#...#|#...#|#...#|.###.",
+    'P' to "####.|#...#|#...#|####.|#....|#....|#....",
+    'Q' to ".###.|#...#|#...#|#...#|#.#.#|#..#.|.##.#",
+    'R' to "####.|#...#|#...#|####.|#.#..|#..#.|#...#",
+    'S' to ".####|#....|#....|.###.|....#|....#|####.",
+    'T' to "#####|..#..|..#..|..#..|..#..|..#..|..#..",
+    'U' to "#...#|#...#|#...#|#...#|#...#|#...#|.###.",
+    'V' to "#...#|#...#|#...#|#...#|#...#|.#.#.|..#..",
+    'W' to "#...#|#...#|#...#|#.#.#|#.#.#|##.##|#...#",
+    'X' to "#...#|#...#|.#.#.|..#..|.#.#.|#...#|#...#",
+    'Y' to "#...#|#...#|.#.#.|..#..|..#..|..#..|..#..",
+    'Z' to "#####|....#|...#.|..#..|.#...|#....|#####",
+    '0' to ".###.|#...#|#..##|#.#.#|##..#|#...#|.###.",
+    '1' to "..#..|.##..|..#..|..#..|..#..|..#..|.###.",
+    '2' to ".###.|#...#|....#|...#.|..#..|.#...|#####",
+    '3' to "####.|....#|....#|.###.|....#|....#|####.",
+    '4' to "...#.|..##.|.#.#.|#..#.|#####|...#.|...#.",
+    '5' to "#####|#....|####.|....#|....#|#...#|.###.",
+    '6' to "..##.|.#...|#....|####.|#...#|#...#|.###.",
+    '7' to "#####|....#|...#.|..#..|.#...|.#...|.#...",
+    '8' to ".###.|#...#|#...#|.###.|#...#|#...#|.###.",
+    '9' to ".###.|#...#|#...#|.####|....#|...#.|.##..",
+    ' ' to ".....|.....|.....|.....|.....|.....|.....",
+    '.' to ".....|.....|.....|.....|.....|.##..|.##..",
+    ':' to ".....|.##..|.##..|.....|.##..|.##..|.....",
+    '-' to ".....|.....|.....|#####|.....|.....|.....",
+    '%' to "##..#|##..#|...#.|..#..|.#...|#..##|#..##",
+    '+' to ".....|..#..|..#..|#####|..#..|..#..|.....",
+    '!' to "..#..|..#..|..#..|..#..|..#..|.....|..#..",
+    ',' to ".....|.....|.....|.....|.##..|..#..|.#...",
+    '>' to "#....|.#...|..#..|...#.|..#..|.#...|#....",
+    '/' to "....#|....#|...#.|..#..|.#...|#....|#....",
+)
 
 @Composable
-private fun Label(t: String, size: TextUnit, color: Color = Ink, bold: Boolean = false) =
+private fun Label(t: String, size: TextUnit, color: Color = Color.White, bold: Boolean = false) =
     Text(
         t, color = color, fontSize = size, fontFamily = FontFamily.Monospace,
-        fontWeight = if (bold) FontWeight.Bold else FontWeight.Medium, lineHeight = (size.value * 1.4f).sp,
+        fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal, lineHeight = (size.value * 1.45f).sp,
     )
 
+/** Nothing-style dot-matrix text, drawn dot by dot so it needs no font file. */
 @Composable
-private fun Tag(t: String, bg: Color) {
-    Box(Modifier.padding(end = 3.dp, bottom = 3.dp)) {
-        Box(
-            Modifier.drawBehind { drawRect(Ink, Offset(3.dp.toPx(), 3.dp.toPx()), size) }
-                .background(bg).border(2.dp, Ink).padding(horizontal = 10.dp, vertical = 4.dp),
-        ) { Label(t, 12.sp, Ink, true) }
+private fun DotText(text: String, dot: Dp, color: Color = Color.White) {
+    val t = text.uppercase()
+    if (t.isEmpty()) return
+    Canvas(Modifier.size(dot * (t.length * 6 - 1), dot * 7)) {
+        val cell = dot.toPx()
+        var x = 0f
+        for (ch in t) {
+            val rows = (GLYPHS[ch] ?: GLYPHS[' ']!!).split('|')
+            for (r in rows.indices) for (c in rows[r].indices) {
+                if (rows[r][c] == '#') drawCircle(color, cell * 0.38f, Offset(x + c * cell + cell / 2, r * cell + cell / 2))
+            }
+            x += 6 * cell
+        }
+    }
+}
+
+@Composable
+private fun StatusPill(state: String) {
+    val on = state == "Connected"
+    val shape = RoundedCornerShape(50)
+    Row(
+        Modifier.clip(shape).background(Color.White.copy(alpha = 0.1f))
+            .border(1.dp, Color.White.copy(alpha = 0.35f), shape).padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(8.dp).background(if (on) Red else Dim, CircleShape))
+        Spacer(Modifier.width(8.dp))
+        Label(state.uppercase(), 11.sp, Color.White, true)
     }
 }
 
 @Composable
 private fun Btn(t: String, primary: Boolean = false, onClick: () -> Unit) {
-    val src = remember { MutableInteractionSource() }
-    val pressed by src.collectIsPressedAsState()
-    Box(Modifier.padding(end = 4.dp, bottom = 4.dp)) {
-        Box(
-            Modifier
-                .offset(if (pressed) 4.dp else 0.dp, if (pressed) 4.dp else 0.dp)
-                .drawBehind { if (!pressed) drawRect(Ink, Offset(4.dp.toPx(), 4.dp.toPx()), size) }
-                .background(if (primary) Red else Color.White)
-                .border(3.dp, Ink)
-                .clickable(interactionSource = src, indication = null, onClick = onClick)
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            contentAlignment = Alignment.Center,
-        ) { Label(t.uppercase(), 12.sp, if (primary) Color.White else Ink, true) }
-    }
+    val shape = RoundedCornerShape(50)
+    Box(
+        Modifier.clip(shape)
+            .background(if (primary) Red else Color.White.copy(alpha = 0.1f))
+            .border(1.dp, if (primary) Red else Color.White.copy(alpha = 0.45f), shape)
+            .clickable(onClick = onClick).padding(horizontal = 18.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) { Label(t.uppercase(), 12.sp, Color.White, true) }
 }
 
 @Composable
 private fun Field(value: String, onChange: (String) -> Unit, hint: String, singleLine: Boolean = true) {
+    val shape = RoundedCornerShape(18.dp)
     BasicTextField(
         value = value, onValueChange = onChange, singleLine = singleLine,
-        textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Ink),
-        cursorBrush = SolidColor(Ink),
-        modifier = Modifier.fillMaxWidth().background(Color.White).border(3.dp, Ink).padding(12.dp),
+        textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 14.sp, color = Color.White),
+        cursorBrush = SolidColor(Red),
+        modifier = Modifier.fillMaxWidth().clip(shape).background(Color.White.copy(alpha = 0.08f))
+            .border(1.dp, Color.White.copy(alpha = 0.3f), shape).padding(14.dp),
         decorationBox = { inner ->
             Box {
-                if (value.isEmpty()) Label(hint, 13.sp, Color(0xFF666666))
+                if (value.isEmpty()) Label(hint, 13.sp, Dim)
                 inner()
             }
         },
@@ -308,24 +379,30 @@ private fun Field(value: String, onChange: (String) -> Unit, hint: String, singl
 
 @Composable
 private fun Toggle(on: Boolean, onChange: (Boolean) -> Unit) {
+    val shape = RoundedCornerShape(50)
     Box(
-        Modifier.size(58.dp, 32.dp).background(if (on) Green else Color.White).border(3.dp, Ink)
-            .clickable { onChange(!on) }.padding(3.dp),
+        Modifier.size(56.dp, 30.dp).clip(shape).background(if (on) Red else Color.White.copy(alpha = 0.15f))
+            .border(1.dp, Color.White.copy(alpha = 0.4f), shape).clickable { onChange(!on) }.padding(3.dp),
         contentAlignment = if (on) Alignment.CenterEnd else Alignment.CenterStart,
-    ) { Box(Modifier.size(20.dp).background(Ink)) }
+    ) { Box(Modifier.size(22.dp).background(Color.White, CircleShape)) }
 }
 
 @Composable
-private fun Glass(title: String, color: Color, content: @Composable ColumnScope.() -> Unit) {
+private fun Glass(title: String, desc: String, content: @Composable ColumnScope.() -> Unit) {
+    val shape = RoundedCornerShape(28.dp)
     Column(
-        Modifier.fillMaxWidth().padding(end = 6.dp, bottom = 6.dp)
-            .drawBehind { drawRect(Ink, Offset(6.dp.toPx(), 6.dp.toPx()), size) }
-            .background(color).border(3.dp, Ink).padding(16.dp),
+        Modifier.fillMaxWidth().clip(shape)
+            .background(Brush.linearGradient(listOf(Color.White.copy(alpha = 0.16f), Color.White.copy(alpha = 0.05f))))
+            .border(1.dp, Brush.linearGradient(listOf(Color.White.copy(alpha = 0.5f), Color.White.copy(alpha = 0.08f))), shape)
+            .padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Box(Modifier.background(Ink).padding(horizontal = 8.dp, vertical = 3.dp)) {
-            Label(title.uppercase(), 11.sp, Color.White, true)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(8.dp).background(Red, CircleShape))
+            Spacer(Modifier.width(10.dp))
+            DotText(title, 2.dp)
         }
+        Label(desc, 12.sp, Dim)
         content()
     }
 }

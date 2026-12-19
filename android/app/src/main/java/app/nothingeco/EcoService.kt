@@ -13,6 +13,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.BatteryManager
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -66,6 +67,19 @@ class EcoService : Service() {
         }
     }
 
+    private var lastBattery = ""
+
+    /** Keeps the battery level on the PC up to date. */
+    private val batteryReceiver = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            val key = "${i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)}-${i.getIntExtra(BatteryManager.EXTRA_STATUS, -1)}"
+            if (key == lastBattery) return
+            lastBattery = key
+            val link = (application as EcoApp).link
+            if (link.isConnected()) PhoneStatus.push(applicationContext, link)
+        }
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -79,6 +93,9 @@ class EcoService : Service() {
         }
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(btReceiver, bt, Context.RECEIVER_EXPORTED)
         else registerReceiver(btReceiver, bt)
+        val battery = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(batteryReceiver, battery, Context.RECEIVER_EXPORTED)
+        else registerReceiver(batteryReceiver, battery)
         val f = IntentFilter(TelephonyManager.ACTION_PHONE_STATE_CHANGED)
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(callReceiver, f, Context.RECEIVER_EXPORTED)
         else registerReceiver(callReceiver, f)
@@ -87,6 +104,7 @@ class EcoService : Service() {
     override fun onDestroy() {
         try { unregisterReceiver(callReceiver) } catch (_: Exception) {}
         try { unregisterReceiver(btReceiver) } catch (_: Exception) {}
+        try { unregisterReceiver(batteryReceiver) } catch (_: Exception) {}
         (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).removePrimaryClipChangedListener(clipListener)
         super.onDestroy()
     }
