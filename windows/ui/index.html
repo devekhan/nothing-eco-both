@@ -91,6 +91,11 @@ input{font:inherit;color:var(--fg);background:rgba(0,0,0,.35);border:1px solid r
       <button id="open">Open folder</button>
     </section>
     <section class="card">
+      <h2>Transfers</h2>
+      <p class="desc">Every file sent or received, with progress. A popup also appears for each one.</p>
+      <div id="tl" style="display:grid;gap:10px"><p>No transfers yet.</p></div>
+    </section>
+    <section class="card">
       <h2>Activity</h2>
       <p class="desc">A live log of what Nothing Eco is doing: clipboard, files and connection changes.</p>
       <div id="log"><div id="empty">Nothing yet. Copy some text to try it.</div></div>
@@ -173,10 +178,16 @@ const toPhone = (kind, payload) => invoke('to_phone', { kind, payload });
 // ----- home -----
 invoke('get_pairing').then(p => { $('qr').innerHTML = p.qr; $('addr').textContent = p.address; $('code').textContent = p.code; if (p.alt) { $('altrow').hidden = false; $('alt').textContent = p.alt; } });
 listen('eco-log', e => { $('log').prepend(h('div', { textContent: e.payload })); const x = $('empty'); if (x) x.remove(); });
-listen('eco-status', e => {
-  const s = $('status'); s.textContent = e.payload; s.classList.toggle('on', e.payload.startsWith('Connected'));
-  if (!e.payload.startsWith('Connected')) { $('pname').textContent = 'Not connected'; $('pbat').textContent = '...'; $('pbar').style.width = '0'; }
-});
+let srvErr = false;
+function applyStatus(text) {
+  srvErr = text.startsWith('Port');
+  const s = $('status'); s.textContent = text; s.classList.toggle('on', text.startsWith('Connected'));
+  if (!text.startsWith('Connected')) { $('pname').textContent = 'Not connected'; $('pbat').textContent = '...'; $('pbar').style.width = '0'; }
+}
+listen('eco-status', e => applyStatus(e.payload));
+// The real connection count is asked for regularly, so this label can never drift from the truth.
+const pollStatus = () => { if (!srvErr) invoke('get_status').then(n => applyStatus(n > 0 ? 'Connected (' + n + ')' : 'Waiting for phone')).catch(() => {}); };
+pollStatus(); setInterval(pollStatus, 3000);
 $('ring').onclick = () => toPhone('phone.ring', {});
 $('unring').onclick = () => toPhone('phone.stop', {});
 $('open').onclick = () => invoke('open_folder');
@@ -281,6 +292,34 @@ listen('eco-msg', e => {
   }
 });
 renderN();
+
+// ----- file transfers -----
+const transfers = new Map();
+const fmt = n => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(0) + ' KB' : n < 1073741824 ? (n / 1048576).toFixed(1) + ' MB' : (n / 1073741824).toFixed(2) + ' GB';
+function renderT() {
+  const box = $('tl'); box.replaceChildren();
+  const list = [...transfers.values()].sort((a, b) => b.ts - a.ts).slice(0, 12);
+  if (!list.length) { box.append(h('p', { textContent: 'No transfers yet.' })); return; }
+  for (const f of list) {
+    const active = f.state === 'progress' || f.state === 'sending';
+    const state = f.state === 'done' ? (f.dir === 'in' ? 'Received' : 'Delivered') : f.state === 'failed' ? 'Failed'
+      : (f.total ? Math.round(f.got * 100 / f.total) + '% · ' + fmt(f.got) + ' of ' + fmt(f.total) : fmt(f.got));
+    const item = h('div', { className: 'item' }, h('div', { className: 'app', textContent: (f.dir === 'in' ? 'From phone' : 'To phone') + ' · ' + state }), h('b', { textContent: f.name }));
+    if (active) { const m = h('div', { className: 'meter' }), i = h('i'); i.style.width = (f.total ? Math.min(100, f.got * 100 / f.total) : 5) + '%'; m.append(i); item.append(m); }
+    if (f.state === 'done' && f.dir === 'in' && f.path) {
+      item.append(h('div', { className: 'row' },
+        h('button', { className: 'ghost', textContent: 'Open', onclick: () => invoke('open_path', { path: f.path }) }),
+        h('button', { className: 'ghost', textContent: 'Show in folder', onclick: () => invoke('show_in_folder', { path: f.path }) })));
+    }
+    box.append(item);
+  }
+}
+listen('eco-file', e => {
+  let f; try { f = JSON.parse(e.payload); } catch (x) { return; }
+  const prev = transfers.get(f.id);
+  transfers.set(f.id, { ...prev, ...f, ts: prev ? prev.ts : Date.now() });
+  renderT();
+});
 
 // ----- clipboard history -----
 const clips = [];

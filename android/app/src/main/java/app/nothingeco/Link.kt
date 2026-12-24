@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import okhttp3.*
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
+import okio.Buffer
 import okio.BufferedSink
 import okio.ByteString.Companion.toByteString
 import okio.source
@@ -164,6 +165,8 @@ class Link(private val ctx: Context) {
                 .sslSocketFactory(ssl.socketFactory, tm)
                 .hostnameVerifier { _, _ -> true }
                 .connectTimeout(6, TimeUnit.SECONDS)
+                .readTimeout(60, TimeUnit.SECONDS)
+                .writeTimeout(60, TimeUnit.SECONDS)
                 .pingInterval(10, TimeUnit.SECONDS)
                 .build()
             client = c
@@ -222,7 +225,7 @@ class Link(private val ctx: Context) {
                     note("PC to phone: ${t.take(40)}")
                 }
             }
-            "file.offer" -> download(p.optString("id"), p.optString("name"))
+            "file.offer" -> download(p.optString("id"), p.optString("name"), p.optLong("size", 0))
             else -> {
                 val t = m.optString("type")
                 if (t.startsWith("notif.")) NotifService.instance?.onCommand(t, p)
@@ -238,17 +241,32 @@ class Link(private val ctx: Context) {
         }
     }
 
-    private fun download(id: String, name: String) {
-        val c = client ?: return
-        Thread {
+    private val downloader = Executors.newSingleThreadExecutor()
+    private var incoming: FileBatch? = null
+
+    @Synchronized private fun incomingBatch(): FileBatch {
+        var b = incoming
+        if (b == null || b.closed) { b = FileBatch(ctx, false); incoming = b }
+        return b
+    }
+
+    private fun ack(id: String, name: String, ok: Boolean) {
+        send("file.received", JSONObject().put("id", id).put("name", name).put("ok", ok))
+    }
+
+    /** Files from the PC arrive one after another and are saved to Downloads/Nothing Eco. */
+    private fun download(id: String, name: String, size: Long) {
+        val batch = incomingBatch()
+        batch.add()
+        downloader.execute {
+            var saved: Uri? = null
             try {
+                val c = client ?: throw IllegalStateException("Not connected")
                 val url = "https://$activeHost/dl/$id".toHttpUrl().newBuilder().addQueryParameter("code", code).build()
-                note("Receiving $name")
                 c.newCall(Request.Builder().url(url).build()).execute().use { r ->
-                    if (!r.isSuccessful) {
-                        note("Download failed (${r.code})")
-                        return@use
-                    }
+                    if (!r.isSuccessful) throw IllegalStateException("PC answered ${r.code}")
+                    val body = r.body ?: throw IllegalStateException("Empty answer")
+                    val total = if (body.contentLength() > 0) body.contentLength() else size
                     val values = ContentValues().apply {
                         put(MediaStore.Downloads.DISPLAY_NAME, name)
                         put(MediaStore.Downloads.RELATIVE_PATH, "Download/Nothing Eco")
@@ -256,20 +274,36 @@ class Link(private val ctx: Context) {
                     }
                     val resolver = ctx.contentResolver
                     val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                    if (uri == null) {
-                        note("Could not save $name")
-                        return@use
+                        ?: throw IllegalStateException("Could not create the file")
+                    saved = uri
+                    var got = 0L
+                    resolver.openOutputStream(uri)!!.use { out ->
+                        val buf = ByteArray(256 * 1024)
+                        val input = body.byteStream()
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            out.write(buf, 0, n)
+                            got += n
+                            batch.progress(name, got, total)
+                        }
+                        out.flush()
                     }
-                    resolver.openOutputStream(uri)!!.use { out -> r.body!!.byteStream().copyTo(out) }
+                    if (total > 0 && got != total) throw IllegalStateException("The file was cut short")
                     values.clear()
                     values.put(MediaStore.Downloads.IS_PENDING, 0)
                     resolver.update(uri, values, null, null)
-                    note("Saved $name to Downloads/Nothing Eco")
                 }
+                note("Saved $name to Downloads/Nothing Eco")
+                batch.finish(name, true, saved)
+                ack(id, name, true)
             } catch (e: Exception) {
+                saved?.let { try { ctx.contentResolver.delete(it, null, null) } catch (_: Exception) {} }
                 note("Download failed: ${e.message}")
+                batch.finish(name, false)
+                ack(id, name, false)
             }
-        }.start()
+        }
     }
 
     // ---------- outgoing ----------
@@ -298,47 +332,67 @@ class Link(private val ctx: Context) {
         return name
     }
 
+    private fun sizeOf(uri: Uri): Long {
+        var size = -1L
+        ctx.contentResolver.query(uri, null, null, null, null)?.use { cur ->
+            val i = cur.getColumnIndex(OpenableColumns.SIZE)
+            if (cur.moveToFirst() && i >= 0 && !cur.isNull(i)) size = cur.getLong(i)
+        }
+        return if (size > 0) size else -1L
+    }
+
     fun sendFile(uri: Uri) = sendFiles(listOf(uri))
 
-    /** Files are sent one after another, so a big selection does not overload the connection. */
+    /** Files are sent one after another, with one notification that follows the whole group. */
     fun sendFiles(uris: List<Uri>) {
         val c = client
-        if (c == null || host.isEmpty()) {
+        if (c == null || host.isEmpty() || !isConnected()) {
             note("Connect to your PC first")
             return
         }
         if (uris.isEmpty()) return
+        val batch = FileBatch(ctx, true)
+        batch.add(uris.size)
         if (uris.size > 1) note("Sending ${uris.size} files")
-        var sent = 0
-        var failed = 0
-        uris.forEachIndexed { index, uri ->
-            uploader.execute {
-                var name = "file"
-                try {
-                    name = nameOf(uri)
-                    val body = object : RequestBody() {
-                        override fun contentType() = "application/octet-stream".toMediaType()
-                        override fun writeTo(sink: BufferedSink) {
-                            ctx.contentResolver.openInputStream(uri)!!.source().use { sink.writeAll(it) }
+        uris.forEach { uri -> uploader.execute { uploadOne(c, uri, batch) } }
+    }
+
+    private fun uploadOne(c: OkHttpClient, uri: Uri, batch: FileBatch) {
+        var name = "file"
+        try {
+            name = nameOf(uri)
+            val size = sizeOf(uri)
+            val body = object : RequestBody() {
+                override fun contentType() = "application/octet-stream".toMediaType()
+                override fun contentLength() = size
+                override fun writeTo(sink: BufferedSink) {
+                    var sent = 0L
+                    ctx.contentResolver.openInputStream(uri)!!.source().use { src ->
+                        val buf = Buffer()
+                        while (true) {
+                            val n = src.read(buf, 256L * 1024)
+                            if (n == -1L) break
+                            sink.write(buf, n)
+                            sent += n
+                            batch.progress(name, sent, size)
                         }
                     }
-                    val url = "https://$activeHost/upload".toHttpUrl().newBuilder()
-                        .addQueryParameter("name", name).addQueryParameter("code", code).build()
-                    c.newCall(Request.Builder().url(url).post(body).build()).execute().use {
-                        if (it.isSuccessful) {
-                            sent++
-                            note("Sent $name (${index + 1} of ${uris.size})")
-                        } else {
-                            failed++
-                            note("Failed: $name (${it.code})")
-                        }
-                    }
-                } catch (e: Exception) {
-                    failed++
-                    note("Failed: $name (${e.message})")
                 }
             }
+            val url = "https://$activeHost/upload".toHttpUrl().newBuilder()
+                .addQueryParameter("name", name).addQueryParameter("code", code).build()
+            c.newCall(Request.Builder().url(url).post(body).build()).execute().use {
+                if (it.isSuccessful) {
+                    note("Sent $name")
+                    batch.finish(name, true)
+                } else {
+                    note("Failed: $name (PC answered ${it.code})")
+                    batch.finish(name, false)
+                }
+            }
+        } catch (e: Exception) {
+            note("Failed: $name (${e.message})")
+            batch.finish(name, false)
         }
-        if (uris.size > 1) uploader.execute { note("Done: $sent sent, $failed failed") }
     }
 }

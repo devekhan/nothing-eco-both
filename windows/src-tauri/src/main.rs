@@ -6,7 +6,7 @@ use axum::{
         ws::{Message, WebSocket, WebSocketUpgrade},
         Path as AxPath, Query, State,
     },
-    http::{header, StatusCode},
+    http::{header, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
     Router,
@@ -27,14 +27,17 @@ use std::{
         atomic::{AtomicUsize, Ordering},
         Arc, Mutex,
     },
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, State as TauriState, WindowEvent,
 };
-use tokio::{io::AsyncWriteExt, sync::broadcast};
+use tokio::{
+    io::{AsyncWriteExt, BufWriter},
+    sync::broadcast,
+};
 use tokio_util::io::ReaderStream;
 
 const PORT: u16 = 8765;
@@ -113,6 +116,25 @@ fn load_identity() -> Identity {
     Identity { cert, key, fp, code }
 }
 
+/// Tells the windows about a file transfer: progress, done or failed.
+fn file_event(app: &AppHandle, id: &str, dir: &str, name: &str, state: &str, got: u64, total: u64, path: &str) {
+    let _ = app.emit(
+        "eco-file",
+        json!({ "id": id, "dir": dir, "name": name, "state": state, "got": got, "total": total, "path": path }).to_string(),
+    );
+}
+
+/// Makes a file name safe for Windows: no reserved characters, never empty.
+fn clean_name(s: &str) -> String {
+    let base = Path::new(s).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let cleaned: String = base
+        .chars()
+        .map(|c| if c.is_control() || "<>:\"/\\|?*".contains(c) { '_' } else { c })
+        .collect();
+    let cleaned = cleaned.trim_matches(|c| c == ' ' || c == '.').to_string();
+    if cleaned.is_empty() { "file".to_string() } else { cleaned }
+}
+
 fn save_dir() -> PathBuf {
     dirs::download_dir().unwrap_or_else(|| PathBuf::from(".")).join("Nothing Eco")
 }
@@ -142,6 +164,7 @@ fn send_files(paths: Vec<String>, st: TauriState<AppState>) {
         let id = format!("{:x}", rand::thread_rng().gen::<u64>());
         st.offers.lock().unwrap().insert(id.clone(), path);
         let _ = st.tx.send(envelope("file.offer", json!({ "id": id, "name": name, "size": meta.len() })));
+        file_event(&st.app, &id, "out", &name, "sending", 0, meta.len(), "");
         log(&st, format!("Sending {name} to phone"));
     }
 }
@@ -211,6 +234,52 @@ async fn pc_headphones() -> String {
 }
 
 #[tauri::command]
+fn get_status(st: TauriState<AppState>) -> usize {
+    st.conns.load(Ordering::SeqCst)
+}
+
+/// Only files inside the Nothing Eco download folder may be opened from the window.
+fn inside_downloads(p: &str) -> bool {
+    let (Ok(path), Ok(dir)) = (std::fs::canonicalize(p), std::fs::canonicalize(save_dir())) else { return false };
+    path.starts_with(dir) && path.is_file()
+}
+
+#[tauri::command]
+fn open_path(path: String) {
+    if !inside_downloads(&path) {
+        return;
+    }
+    let ext = Path::new(&path).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    // Programs and scripts are never launched from here, only shown in their folder.
+    const RISKY: [&str; 16] = [
+        "exe", "msi", "bat", "cmd", "ps1", "vbs", "vbe", "js", "jse", "jar", "scr", "lnk", "com", "reg", "hta", "wsf",
+    ];
+    #[cfg(target_os = "windows")]
+    {
+        if RISKY.contains(&ext.as_str()) {
+            let _ = std::process::Command::new("explorer").args(["/select,", &path]).spawn();
+        } else {
+            let _ = std::process::Command::new("explorer").arg(&path).spawn();
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (&ext, RISKY);
+    }
+}
+
+#[tauri::command]
+fn show_in_folder(path: String) {
+    if !inside_downloads(&path) {
+        return;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let _ = std::process::Command::new("explorer").args(["/select,", &path]).spawn();
+    }
+}
+
+#[tauri::command]
 fn open_folder() {
     let d = save_dir();
     let _ = std::fs::create_dir_all(&d);
@@ -275,6 +344,7 @@ async fn serve(st: AppState, id: Identity) {
     let addr = SocketAddr::from(([0, 0, 0, 0], PORT));
     if let Err(e) = axum_server::bind_rustls(addr, cfg).serve(app.into_make_service()).await {
         log(&st, format!("Could not start the server: {e}"));
+        let _ = st.app.emit("eco-status", "Port 8765 is busy: quit the other Nothing Eco from the tray".to_string());
     }
 }
 
@@ -291,7 +361,21 @@ async fn download(State(st): State<AppState>, AxPath(id): AxPath<String>, Query(
     let Some(path) = path else { return StatusCode::NOT_FOUND.into_response() };
     let Ok(f) = tokio::fs::File::open(&path).await else { return StatusCode::NOT_FOUND.into_response() };
     let len = f.metadata().await.map(|m| m.len()).unwrap_or(0);
-    let mut resp = Response::new(Body::from_stream(ReaderStream::new(f)));
+    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let app = st.app.clone();
+    let mut sent = 0u64;
+    let mut last = Instant::now();
+    let stream = ReaderStream::with_capacity(f, 256 * 1024).map(move |r| {
+        if let Ok(b) = &r {
+            sent += b.len() as u64;
+            if last.elapsed() > Duration::from_millis(250) {
+                last = Instant::now();
+                file_event(&app, &id, "out", &name, "progress", sent, len, "");
+            }
+        }
+        r
+    });
+    let mut resp = Response::new(Body::from_stream(stream));
     resp.headers_mut().insert(header::CONTENT_LENGTH, len.into());
     resp
 }
@@ -323,16 +407,29 @@ async fn ws_loop(mut socket: WebSocket, st: AppState) {
     log(&st, format!("{device} connected"));
 
     let mut rx = st.tx.subscribe();
+    let mut tick = tokio::time::interval(Duration::from_secs(10));
+    let mut seen = Instant::now();
     loop {
         tokio::select! {
             msg = socket.recv() => match msg {
-                Some(Ok(Message::Text(t))) => on_message(&st, &t),
-                Some(Ok(Message::Binary(b))) => on_binary(&st, &b),
-                Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
-                _ => {}
+                Some(Ok(m)) => {
+                    seen = Instant::now();
+                    match m {
+                        Message::Text(t) => on_message(&st, &t),
+                        Message::Binary(b) => on_binary(&st, &b),
+                        Message::Close(_) => break,
+                        _ => {}
+                    }
+                }
+                _ => break,
             },
             Ok(text) = rx.recv() => {
                 if socket.send(Message::Text(text)).await.is_err() { break; }
+            }
+            // A phone that vanished (Wi-Fi change, sleep) is dropped quickly so the status never lies.
+            _ = tick.tick() => {
+                if seen.elapsed() > Duration::from_secs(35) { break; }
+                if socket.send(Message::Ping(Vec::new())).await.is_err() { break; }
             }
         }
     }
@@ -350,6 +447,14 @@ fn on_binary(st: &AppState, b: &[u8]) {
 fn on_message(st: &AppState, raw: &str) {
     let Ok(v) = serde_json::from_str::<Value>(raw) else { return };
     let kind = v["type"].as_str().unwrap_or("");
+    if kind == "file.received" {
+        let ok = v["payload"]["ok"].as_bool().unwrap_or(false);
+        let id = v["payload"]["id"].as_str().unwrap_or("");
+        let name = v["payload"]["name"].as_str().unwrap_or("file");
+        file_event(&st.app, id, "out", name, if ok { "done" } else { "failed" }, 0, 0, "");
+        log(st, if ok { format!("{name} reached your phone") } else { format!("{name} could not be saved on your phone") });
+        return;
+    }
     if kind.starts_with("notif.") || kind.starts_with("sms.") || kind.starts_with("call.") || kind.starts_with("screen.") || kind.starts_with("hp.") || kind.starts_with("phone.") {
         let _ = st.app.emit("eco-msg", raw.to_string());
         return;
@@ -370,7 +475,7 @@ struct UpQuery {
     code: String,
 }
 
-async fn upload(State(st): State<AppState>, Query(q): Query<UpQuery>, body: Body) -> Response {
+async fn upload(State(st): State<AppState>, Query(q): Query<UpQuery>, headers: HeaderMap, body: Body) -> Response {
     if q.code != *st.code {
         return (StatusCode::UNAUTHORIZED, "Wrong pairing code").into_response();
     }
@@ -378,32 +483,67 @@ async fn upload(State(st): State<AppState>, Query(q): Query<UpQuery>, body: Body
     if tokio::fs::create_dir_all(&dir).await.is_err() {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
-    // Keep only the file name so a request can never write outside the folder.
-    let base = Path::new(&q.name)
-        .file_name()
-        .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or_else(|| "file".into());
+    let base = clean_name(&q.name);
     let mut path = dir.join(&base);
     let mut n = 1;
     while path.exists() {
         path = dir.join(format!("{n}-{base}"));
         n += 1;
     }
-    let Ok(mut f) = tokio::fs::File::create(&path).await else {
+    // The file is written under a temporary name and renamed when complete, so a cut-off transfer never leaves a broken file.
+    let part = PathBuf::from(format!("{}.part", path.display()));
+    let total: u64 = headers
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    let id = format!("{:x}", rand::thread_rng().gen::<u64>());
+    let shown = path.file_name().unwrap_or_default().to_string_lossy().to_string();
+    let Ok(file) = tokio::fs::File::create(&part).await else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
+    let mut w = BufWriter::with_capacity(512 * 1024, file);
+    file_event(&st.app, &id, "in", &shown, "progress", 0, total, "");
+
     let mut stream = body.into_data_stream();
+    let mut got = 0u64;
+    let mut last = Instant::now();
+    let mut failure: Option<StatusCode> = None;
     while let Some(chunk) = stream.next().await {
         match chunk {
             Ok(b) => {
-                if f.write_all(&b).await.is_err() {
-                    return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+                if w.write_all(&b).await.is_err() {
+                    failure = Some(StatusCode::INTERNAL_SERVER_ERROR);
+                    break;
+                }
+                got += b.len() as u64;
+                if last.elapsed() > Duration::from_millis(250) {
+                    last = Instant::now();
+                    file_event(&st.app, &id, "in", &shown, "progress", got, total, "");
                 }
             }
-            Err(_) => return StatusCode::BAD_REQUEST.into_response(),
+            Err(_) => {
+                failure = Some(StatusCode::BAD_REQUEST);
+                break;
+            }
         }
     }
-    log(&st, format!("Received {}", path.file_name().unwrap_or_default().to_string_lossy()));
+    // Everything must reach the disk before the file counts as received.
+    let finished = failure.is_none() && w.flush().await.is_ok() && w.shutdown().await.is_ok();
+    drop(w);
+    if !finished || (total > 0 && got != total) {
+        let _ = tokio::fs::remove_file(&part).await;
+        file_event(&st.app, &id, "in", &shown, "failed", got, total, "");
+        log(&st, format!("Receiving {shown} failed"));
+        return failure.unwrap_or(StatusCode::BAD_REQUEST).into_response();
+    }
+    if tokio::fs::rename(&part, &path).await.is_err() {
+        let _ = tokio::fs::remove_file(&part).await;
+        file_event(&st.app, &id, "in", &shown, "failed", got, total, "");
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
+    file_event(&st.app, &id, "in", &shown, "done", got, got, &path.to_string_lossy());
+    log(&st, format!("Received {shown}"));
     StatusCode::OK.into_response()
 }
 
@@ -442,8 +582,10 @@ fn main() {
     let (tx, _) = broadcast::channel::<String>(32);
 
     tauri::Builder::default()
+        // Launching Nothing Eco a second time just brings the running one to the front.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         .manage(info)
-        .invoke_handler(tauri::generate_handler![get_pairing, open_folder, send_files, to_phone, popup_show, popup_hide, pc_headphones])
+        .invoke_handler(tauri::generate_handler![get_pairing, open_folder, send_files, to_phone, popup_show, popup_hide, pc_headphones, get_status, open_path, show_in_folder])
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();

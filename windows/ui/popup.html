@@ -24,6 +24,8 @@ button.ghost{background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.35)
 button.light{background:#fff;color:#000;border-color:#fff}
 button:focus-visible,input:focus-visible{outline:2px solid #fff;outline-offset:2px}
 input{font:inherit;color:var(--fg);background:rgba(0,0,0,.4);border:1px solid rgba(255,255,255,.25);border-radius:99px;padding:8px 12px;flex:1;min-width:0}
+.meter{height:6px;border-radius:9px;background:rgba(255,255,255,.14);overflow:hidden}
+.meter i{display:block;height:100%;background:var(--red);transition:width .2s}
 </style>
 </head>
 <body>
@@ -89,6 +91,41 @@ function callCard(p) {
     h('b', { className: 'big', textContent: who }),
     p.name && p.number ? h('div', { className: 'txt', textContent: p.number }) : '', row);
 }
+
+const fmt = n => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(0) + ' KB' : n < 1073741824 ? (n / 1048576).toFixed(1) + ' MB' : (n / 1073741824).toFixed(2) + ' GB';
+const pct = f => f.total ? Math.min(100, Math.round(f.got * 100 / f.total)) : 5;
+const sizeText = f => f.state === 'done' ? fmt(f.total || f.got)
+  : (f.total ? pct(f) + '% · ' : '') + fmt(f.got) + (f.total ? ' of ' + fmt(f.total) : '');
+
+function fileCard(f) {
+  const incoming = f.dir === 'in';
+  const active = f.state === 'progress' || f.state === 'sending';
+  const title = f.state === 'failed' ? 'Transfer failed'
+    : f.state === 'done' ? (incoming ? 'File received' : 'Delivered to phone')
+    : (incoming ? 'Receiving from phone' : 'Sending to phone');
+  const sub = h('div', { className: 'txt', textContent: f.state === 'failed' ? 'It was not completed. Try again.' : sizeText(f) });
+  const fill = h('i'); fill.style.width = pct(f) + '%';
+  const el = h('div', { className: 'card' },
+    h('div', { className: 'top' }, h('i'), h('span', { textContent: title }),
+      h('button', { className: 'x', textContent: '×', title: 'Close', onclick: () => drop('f:' + f.id) })),
+    h('b', { textContent: f.name }), sub);
+  if (active) el.append(h('div', { className: 'meter' }, fill));
+  if (f.state === 'done' && incoming && f.path) {
+    el.append(h('div', { className: 'row' },
+      h('button', { textContent: 'Open', onclick: () => toPhoneOpen('open_path', f.path) }),
+      h('button', { className: 'ghost', textContent: 'Show in folder', onclick: () => toPhoneOpen('show_in_folder', f.path) })));
+  }
+  el._fill = fill; el._sub = sub;
+  return el;
+}
+const toPhoneOpen = (cmd, path) => invoke(cmd, { path });
+
+listen('eco-file', e => {
+  let f; try { f = JSON.parse(e.payload); } catch (x) { return; }
+  const id = 'f:' + f.id, c = cards.get(id), active = f.state === 'progress' || f.state === 'sending';
+  if (active && c && c.el._fill) { c.el._fill.style.width = pct(f) + '%'; c.el._sub.textContent = sizeText(f); return; }
+  put(id, fileCard(f), active ? 60000 : (f.state === 'failed' ? 10000 : 9000));
+});
 
 let lastCall = { name: '', number: '' };
 listen('eco-msg', e => {
